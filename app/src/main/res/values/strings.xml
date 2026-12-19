@@ -1,0 +1,78 @@
+<resources>
+    <string name="app_name">Phonolith</string>
+
+    <!-- Navigation -->
+    <string name="nav_studio">Cámara</string>
+    <string name="nav_forge">Forja</string>
+    <string name="nav_vault">Bóveda</string>
+
+    <!-- Studio Mode Controls -->
+    <string name="mode_strike">Golpear</string>
+    <string name="mode_bow">Frotar</string>
+    <string name="mode_cleave">Fracturar</string>
+    <string name="mode_orbit">Órbita</string>
+    <string name="action_crystallize">Cristalizar frase</string>
+    <string name="action_anneal">Recocer</string>
+    <string name="action_tomography">Tomografía</string>
+    <string name="action_mute_toggle">Alternar sonido</string>
+    <string name="action_immersive">Modo inmersivo</string>
+    <string name="action_snapshot">Capturar cristal</string>
+    <string name="action_record_wav">Grabar melodía</string>
+    <string name="action_stop_record">Detener y compartir</string>
+    <string name="action_fps_toggle">Mostrar FPS</string>
+
+    <!-- Studio Hints -->
+    <string name="hint_strike">Toca para percutir · doble toque detona · pellizca para zoom</string>
+    <string name="hint_bow">Arrastra sobre el cristal para estela de plasma y canto</string>
+    <string name="hint_cleave">Traza el corte láser para escindir en fragmentos</string>
+    <string name="hint_orbit">Arrastra libremente para girar en 3D y pellizca para zoom</string>
+    <string name="hint_cleaved_ready">Toca cada fragmento para acordes o pulsa Recocer</string>
+
+    <!-- Telemetry Labels -->
+    <string name="label_mohs">Dureza</string>
+    <string name="label_fundamental">Fundamental</string>
+    <string name="label_system">Sistema</string>
+    <string name="label_shards">Fragmentos</string>
+    <string name="label_formula">FÓRMULA FONÉTICA</string>
+    <string name="label_eigenmodes">ESPECTRO MODAL</string>
+    <string name="label_cleavage">PLANOS DE EXFOLIACIÓN</string>
+    <string name="label_origin">ORIGEN LINGÜÍSTICO</string>
+
+    <!-- Crystallize Sheet -->
+    <string name="crystallize_title">Cristalizar nueva frase</string>
+    <string name="crystallize_subtitle">Cada vocal, oclusiva y cadencia silábica determina la geometría cristalina 3D y sus frecuencias propias.</string>
+    <string name="crystallize_input_label">Escribe una palabra, secreto o verso</string>
+    <string name="crystallize_input_placeholder">Ej: Nebulosa de obsidiana</string>
+    <string name="crystallize_confirm">Crecer mineral</string>
+    <string name="crystallize_cancel">Cancelar</string>
+    <string name="crystallize_live_preview">VISTA CRISTALOGRÁFICA PREVIA</string>
+
+    <!-- Metamorphic Forge -->
+    <string name="forge_title">Forja Metamórfica</string>
+    <string name="forge_subtitle">Somete dos fonolitos a presión tectónica y calor geotérmico. Agita el móvil para sobrecalentar el plasma.</string>
+    <string name="forge_slot_a">MINERAL ALFA</string>
+    <string name="forge_slot_b">MINERAL BETA</string>
+    <string name="forge_pressure">Presión tectónica</string>
+    <string name="forge_temperature">Temperatura geotérmica</string>
+    <string name="forge_action">Fundir aleación</string>
+    <string name="forge_forging">Recristalizando red atómica…</string>
+    <string name="forge_consonance">CONSONANCIA ACÚSTICA</string>
+    <string name="forge_select_two">Elige dos especímenes distintos para iniciar la fusión</string>
+    <string name="forge_shake_hint">Agitar acelera el crisol</string>
+    <string name="forge_superheated">PLASMA SOBRECALENTADO</string>
+
+    <!-- Field Vault -->
+    <string name="vault_title">Bóveda Celestial</string>
+    <string name="vault_subtitle">Colección persistente de minerales y mapa estelar de aleaciones.</string>
+    <string name="vault_view_list">Lista</string>
+    <string name="vault_view_constellation">Constelación</string>
+    <string name="vault_badge_hybrid">ALEACIÓN</string>
+    <string name="vault_badge_natural">PURO</string>
+    <string name="vault_badge_active">EN CÁMARA</string>
+    <string name="vault_empty_tip">Cristaliza tu primera frase para inaugurar la bóveda.</string>
+    <string name="cd_delete_specimen">Eliminar espécimen</string>
+    <string name="cd_inspect_specimen">Abrir en cámara acústica</string>
+    <string name="share_snapshot_title">Compartir lámina Phonolith</string>
+    <string name="share_audio_title">Compartir melodía WAV</string>
+    <string name="toast_recording">Grabando litófono… pulsa de nuevo para exportar WAV</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "Phonolith",
+  "description": "Laboratorio de petrología acústica que cristaliza palabras en minerales resonantes interactivos que puedes golpear, frotar, fracturar y fundir en aleaciones metamórficas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

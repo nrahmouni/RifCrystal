@@ -1,0 +1,682 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Hardware
+import androidx.compose.material.icons.outlined.Healing
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.Waves
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.domain.PhonolithSpecimen
+import com.example.domain.StudioTool
+import com.example.domain.TiltVector
+import com.example.domain.Vec2
+import com.example.ui.PhonolithUiState
+import com.example.ui.components.CrystalEmblemIcon
+import com.example.ui.components.DiamondOutlineIcon
+import com.example.ui.components.FractureBranchIcon
+import com.example.ui.components.PhotorealCrystalStage
+import com.example.ui.components.TetrahedronOutlineIcon
+import com.example.ui.components.WaveformBarsIcon
+import com.example.ui.theme.AmethystDeep
+import com.example.ui.theme.AmethystGlow
+import com.example.ui.theme.AmethystSoft
+import com.example.ui.theme.CopperGold
+import com.example.ui.theme.CormorantFontFamily
+import com.example.ui.theme.HairlineOutline
+import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.QuartzIvory
+import kotlin.math.exp
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+@Composable
+fun StudioScreen(
+    state: PhonolithUiState,
+    tilt: TiltVector,
+    onSelectTool: (StudioTool) -> Unit,
+    onToggleTomography: () -> Unit,
+    onToggleMute: () -> Unit,
+    onStrike: (Vec2) -> Unit,
+    onDoubleTapDetonate: () -> Unit,
+    onBowMove: (Vec2, Float) -> Unit,
+    onBowEnd: () -> Unit,
+    onCleaveStart: (Vec2) -> Unit,
+    onCleaveMove: (Vec2) -> Unit,
+    onCleaveEnd: () -> Unit,
+    onAnneal: () -> Unit,
+    onOpenCrystallize: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val specimen = state.activeSpecimen ?: return
+    val accent = Color(specimen.primaryAccentArgb)
+    val subtitleType = if (specimen.isHybrid) "Aleación metamórfica" else "Cristal acústico · ${if (specimen.id == "starter_obsidiana") "Cuarzo" else specimen.crystalSystem.displayName}"
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ObsidianVoid),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 620.dp)
+                .padding(horizontal = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // 1. Minimalist Luxury Wordmark Header + Mute Button
+            Box(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 52.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(1.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(Color.Transparent, CopperGold.copy(alpha = 0.55f))
+                                )
+                            )
+                    )
+                    CrystalEmblemIcon(
+                        color = CopperGold,
+                        strokeWidthPx = 2.4f,
+                        modifier = Modifier.size(width = 20.dp, height = 28.dp)
+                    )
+                    Text(
+                        text = "PHONOLITH",
+                        fontFamily = CormorantFontFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 15.sp,
+                        letterSpacing = 3.2.sp,
+                        color = QuartzIvory
+                    )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(1.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(CopperGold.copy(alpha = 0.55f), Color.Transparent)
+                                )
+                            )
+                    )
+                }
+
+                // Circular outlined audio button on top right
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggleMute)
+                        .testTag("toggle_mute_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .border(1.dp, QuartzIvory.copy(alpha = 0.25f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (state.muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+                            contentDescription = stringResource(R.string.action_mute_toggle),
+                            tint = if (state.muted) MaterialTheme.colorScheme.error else QuartzIvory.copy(alpha = 0.9f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // 2. Centered Editorial Serif Title & Italic Subtitle
+            Text(
+                text = specimen.mineralName,
+                fontFamily = CormorantFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = 36.sp,
+                lineHeight = 40.sp,
+                color = QuartzIvory,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = subtitleType,
+                fontFamily = CormorantFontFamily,
+                fontWeight = FontWeight.Normal,
+                fontStyle = FontStyle.Italic,
+                fontSize = 18.sp,
+                color = QuartzIvory.copy(alpha = 0.85f),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Box(
+                modifier = Modifier
+                    .width(34.dp)
+                    .height(2.dp)
+                    .background(accent.copy(alpha = 0.9f), CircleShape)
+            )
+
+            // 3. Unobstructed Photorealistic Crystal Cluster Stage
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                PhotorealCrystalStage(
+                    specimen = specimen,
+                    shardCount = state.shards.size,
+                    activeTool = state.activeTool,
+                    tomographyEnabled = state.tomographyEnabled,
+                    rmsEnergy = state.rmsEnergy,
+                    modeEnergies = state.modeEnergies,
+                    shockwaves = state.shockwaves,
+                    tilt = tilt,
+                    annealFlash = state.annealFlash,
+                    onStrike = onStrike,
+                    onDoubleTapDetonate = onDoubleTapDetonate,
+                    onBowMove = onBowMove,
+                    onBowEnd = onBowEnd,
+                    onCleaveStart = onCleaveStart,
+                    onCleaveMove = onCleaveMove,
+                    onCleaveEnd = onCleaveEnd
+                )
+
+                // Anneal floating chip appears only when cleaved into shards
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = state.isCleaved,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp)
+                ) {
+                    Surface(
+                        onClick = onAnneal,
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color(0xFF1A1424).copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.7f)),
+                        modifier = Modifier.testTag("anneal_shards_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Outlined.Healing, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "${stringResource(R.string.action_anneal)} (${state.shards.size})",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = QuartzIvory
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. Sleek Telemetry Pill Card (Fundamental / Dureza / Sistema)
+            TelemetryPillCard(
+                specimen = specimen,
+                liveHz = state.lastStruckFrequencyHz ?: specimen.fundamentalHz
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // 5. Continuous Glowing Lavender Oscilloscope Peak Ribbon
+            AcousticSpectrumRibbon(
+                modeEnergies = state.modeEnergies,
+                waveform = state.waveform,
+                rmsEnergy = state.rmsEnergy,
+                accentColor = accent,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // 6. Three-Segment Mode Switcher (Golpear | Frotar | Fracturar)
+            ModeCapsuleSelector(
+                activeTool = state.activeTool,
+                accentColor = accent,
+                onSelectTool = onSelectTool
+            )
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // 7. Primary Lavender CTA ("Cristalizar frase") + Outlined "Tomografía" Pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = onOpenCrystallize,
+                    shape = RoundedCornerShape(30.dp),
+                    color = Color.Transparent,
+                    modifier = Modifier
+                        .weight(1.65f)
+                        .height(54.dp)
+                        .background(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(AmethystSoft, AmethystGlow, AmethystDeep)
+                            ),
+                            shape = RoundedCornerShape(30.dp)
+                        )
+                        .testTag("crystallize_fab")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CrystalEmblemIcon(
+                            color = ObsidianVoid,
+                            strokeWidthPx = 2.8f,
+                            modifier = Modifier.size(width = 16.dp, height = 22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = stringResource(R.string.action_crystallize),
+                            fontFamily = CormorantFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 21.sp,
+                            color = ObsidianVoid
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onToggleTomography,
+                    shape = RoundedCornerShape(30.dp),
+                    color = if (state.tomographyEnabled) Color(0xFF1A1424) else ObsidianVoid,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (state.tomographyEnabled) accent.copy(alpha = 0.72f) else QuartzIvory.copy(alpha = 0.25f)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                        .testTag("toggle_tomography_button")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Layers,
+                            contentDescription = null,
+                            tint = if (state.tomographyEnabled) accent else QuartzIvory.copy(alpha = 0.85f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.action_tomography),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (state.tomographyEnabled) QuartzIvory else QuartzIvory.copy(alpha = 0.85f),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
+}
+
+@Composable
+private fun TelemetryPillCard(
+    specimen: PhonolithSpecimen,
+    liveHz: Float
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xFF121016).copy(alpha = 0.90f),
+        border = BorderStroke(1.dp, HairlineOutline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Fundamental
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                WaveformBarsIcon(color = CopperGold, modifier = Modifier.size(22.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = stringResource(R.string.label_fundamental),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = QuartzIvory.copy(alpha = 0.65f)
+                    )
+                    AnimatedContent(
+                        targetState = liveHz.roundToInt(),
+                        transitionSpec = { fadeIn() togetherWith fadeOut() },
+                        label = "hz_val"
+                    ) { hz ->
+                        Text(
+                            text = "$hz Hz",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = QuartzIvory
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(28.dp)
+                    .background(QuartzIvory.copy(alpha = 0.16f))
+            )
+
+            // Dureza
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                DiamondOutlineIcon(color = CopperGold, modifier = Modifier.size(22.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = stringResource(R.string.label_mohs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = QuartzIvory.copy(alpha = 0.65f)
+                    )
+                    val mohsLabel = if (specimen.mohsHardness % 1f == 0f) {
+                        "${specimen.mohsHardness.roundToInt()} Mohs"
+                    } else {
+                        "${specimen.mohsHardness} Mohs"
+                    }
+                    Text(
+                        text = mohsLabel,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = QuartzIvory
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(28.dp)
+                    .background(QuartzIvory.copy(alpha = 0.16f))
+            )
+
+            // Sistema
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                TetrahedronOutlineIcon(color = CopperGold, modifier = Modifier.size(22.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = stringResource(R.string.label_system),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = QuartzIvory.copy(alpha = 0.65f)
+                    )
+                    Text(
+                        text = specimen.crystalSystem.displayName.lowercase(),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = QuartzIvory,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AcousticSpectrumRibbon(
+    modeEnergies: List<Float>,
+    waveform: List<Float>,
+    rmsEnergy: Float,
+    accentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val baseY = h * 0.88f
+        val samples = 110
+        val linePath = Path()
+        val fillPath = Path()
+
+        fillPath.moveTo(0f, baseY)
+        for (i in 0..samples) {
+            val u = i.toFloat() / samples
+            val x = u * w
+            val waveVal = waveform.getOrElse((u * (waveform.size - 1)).roundToInt()) { 0f }
+
+            // Signature mineral peak profile matching the resonant spectral line
+            val peakMain = exp(-((u - 0.30f) / 0.015f) * ((u - 0.30f) / 0.015f)) * (0.72f + rmsEnergy * 0.28f)
+            val peakLeft = exp(-((u - 0.12f) / 0.022f) * ((u - 0.12f) / 0.022f)) * (0.28f + modeEnergies.getOrElse(1) { 0f } * 0.45f)
+            val peakMid = exp(-((u - 0.52f) / 0.016f) * ((u - 0.52f) / 0.016f)) * (0.34f + modeEnergies.getOrElse(2) { 0f } * 0.50f)
+            val peakRight = exp(-((u - 0.68f) / 0.024f) * ((u - 0.68f) / 0.024f)) * (0.18f + modeEnergies.getOrElse(3) { 0f } * 0.38f)
+            val peakFar = exp(-((u - 0.84f) / 0.018f) * ((u - 0.84f) / 0.018f)) * (0.14f + modeEnergies.getOrElse(4) { 0f } * 0.34f)
+            val microRipple = (sin(u * 95f) * 0.022f + waveVal * 0.20f) * (0.35f + rmsEnergy * 1.1f)
+
+            val amp = (peakMain + peakLeft + peakMid + peakRight + peakFar + microRipple).coerceIn(0f, 1.0f)
+            val y = baseY - amp * (h * 0.78f)
+            if (i == 0) linePath.moveTo(x, y) else linePath.lineTo(x, y)
+            fillPath.lineTo(x, y)
+        }
+        fillPath.lineTo(w, baseY)
+        fillPath.close()
+
+        drawPath(
+            path = fillPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(accentColor.copy(alpha = 0.28f), accentColor.copy(alpha = 0.02f)),
+                startY = 0f,
+                endY = baseY
+            )
+        )
+        drawPath(
+            path = linePath,
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    accentColor.copy(alpha = 0.15f),
+                    accentColor.copy(alpha = 0.92f),
+                    Color.White.copy(alpha = 0.72f),
+                    accentColor.copy(alpha = 0.85f),
+                    accentColor.copy(alpha = 0.15f)
+                )
+            ),
+            style = Stroke(width = 2.0f, cap = StrokeCap.Round)
+        )
+    }
+}
+
+@Composable
+private fun ModeCapsuleSelector(
+    activeTool: StudioTool,
+    accentColor: Color,
+    onSelectTool: (StudioTool) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(30.dp),
+        color = Color(0xFF121016),
+        border = BorderStroke(1.dp, QuartzIvory.copy(alpha = 0.22f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ModeSegment(
+                label = stringResource(R.string.mode_strike),
+                selected = activeTool == StudioTool.STRIKE || activeTool == StudioTool.ORBIT,
+                accentColor = accentColor,
+                onClick = { onSelectTool(StudioTool.STRIKE) },
+                icon = { tint ->
+                    Icon(Icons.Outlined.Hardware, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .testTag("tool_strike_button")
+            )
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(22.dp)
+                    .background(QuartzIvory.copy(alpha = 0.16f))
+            )
+
+            ModeSegment(
+                label = stringResource(R.string.mode_bow),
+                selected = activeTool == StudioTool.BOW,
+                accentColor = accentColor,
+                onClick = { onSelectTool(StudioTool.BOW) },
+                icon = { tint ->
+                    Icon(Icons.Outlined.Waves, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .testTag("tool_bow_button")
+            )
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(22.dp)
+                    .background(QuartzIvory.copy(alpha = 0.16f))
+            )
+
+            ModeSegment(
+                label = stringResource(R.string.mode_cleave),
+                selected = activeTool == StudioTool.CLEAVE,
+                accentColor = accentColor,
+                onClick = { onSelectTool(StudioTool.CLEAVE) },
+                icon = { tint ->
+                    FractureBranchIcon(color = tint, modifier = Modifier.size(18.dp))
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .testTag("tool_cleave_button")
+            )
+        }
+    }
+}
+
+@Composable
+private fun ModeSegment(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+    icon: @Composable (Color) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val contentColor = if (selected) QuartzIvory else QuartzIvory.copy(alpha = 0.72f)
+    val iconColor = if (selected) QuartzIvory else CopperGold.copy(alpha = 0.85f)
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(30.dp))
+            .background(if (selected) Color(0xFF2B203A) else Color.Transparent)
+            .border(
+                width = if (selected) 1.2.dp else 0.dp,
+                color = if (selected) accentColor.copy(alpha = 0.85f) else Color.Transparent,
+                shape = RoundedCornerShape(30.dp)
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            icon(iconColor)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = contentColor,
+                maxLines = 1
+            )
+        }
+    }
+}
