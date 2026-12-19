@@ -63,7 +63,20 @@ import com.example.ui.PhonolithUiState
 import com.example.ui.components.CrystalEmblemIcon
 import com.example.ui.components.DiamondOutlineIcon
 import com.example.ui.components.FractureBranchIcon
-import com.example.ui.components.PhotorealCrystalStage
+import com.example.gl.CelestialCrystalViewport
+import com.example.domain.ChamberBackdrop
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Spa
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import com.example.ui.components.TetrahedronOutlineIcon
 import com.example.ui.components.WaveformBarsIcon
 import com.example.ui.theme.AmethystDeep
@@ -82,6 +95,10 @@ import kotlin.math.sin
 fun StudioScreen(
     state: PhonolithUiState,
     tilt: TiltVector,
+    onToggleBreathing: () -> Unit,
+    onBackdrop: (ChamberBackdrop) -> Unit,
+    onCapture: () -> Unit,
+    onCaptured: (android.graphics.Bitmap?) -> Unit,
     onSelectTool: (StudioTool) -> Unit,
     onToggleTomography: () -> Unit,
     onToggleMute: () -> Unit,
@@ -98,18 +115,23 @@ fun StudioScreen(
 ) {
     val specimen = state.activeSpecimen ?: return
     val accent = Color(specimen.primaryAccentArgb)
+    val breath = state.breath
     val subtitleType = if (specimen.isHybrid) "Aleación metamórfica" else "Cristal acústico · ${if (specimen.id == "starter_obsidiana") "Cuarzo" else specimen.crystalSystem.displayName}"
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(ObsidianVoid),
         contentAlignment = Alignment.TopCenter
     ) {
+        val scroll = rememberScrollState()
+        val height = maxHeight.coerceAtLeast(if (breath == null) 582.dp else 440.dp)
         Column(
             modifier = Modifier
-                .fillMaxSize()
                 .widthIn(max = 620.dp)
+                .fillMaxWidth()
+                .verticalScroll(scroll)
+                .height(height)
                 .padding(horizontal = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -159,6 +181,27 @@ fun StudioScreen(
                     )
                 }
 
+                var expanded by remember { mutableStateOf(false) }
+                Box(Modifier.align(Alignment.CenterStart)) {
+                    IconButton(onClick = { expanded = true }, modifier = Modifier.testTag("choose_sky")) {
+                        Icon(Icons.Outlined.AutoAwesome, "Cielos y captura", tint = CopperGold,
+                            modifier = Modifier.size(21.dp))
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.action_snapshot), color = CopperGold) },
+                            onClick = { expanded = false; onCapture() }
+                        )
+                        androidx.compose.material3.HorizontalDivider()
+                        ChamberBackdrop.entries.forEach { sky ->
+                            DropdownMenuItem(
+                                text = { Text(sky.label, color = if (state.backdrop == sky) accent else QuartzIvory) },
+                                onClick = { onBackdrop(sky); expanded = false }
+                            )
+                        }
+                    }
+                }
+
                 // Circular outlined audio button on top right
                 Box(
                     modifier = Modifier
@@ -190,7 +233,11 @@ fun StudioScreen(
 
             // 2. Centered Editorial Serif Title & Italic Subtitle
             Text(
-                text = specimen.mineralName,
+                text = when (breath?.inhale) {
+                    true -> "Inspira"
+                    false -> "Espira"
+                    null -> specimen.mineralName
+                },
                 fontFamily = CormorantFontFamily,
                 fontWeight = FontWeight.Medium,
                 fontSize = 36.sp,
@@ -202,7 +249,7 @@ fun StudioScreen(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = subtitleType,
+                text = if (breath == null) subtitleType else specimen.mineralName,
                 fontFamily = CormorantFontFamily,
                 fontWeight = FontWeight.Normal,
                 fontStyle = FontStyle.Italic,
@@ -227,14 +274,18 @@ fun StudioScreen(
                     .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
-                PhotorealCrystalStage(
+                CelestialCrystalViewport(
+                    modifier = Modifier.fillMaxSize(),
+                    backdrop = state.backdrop,
+                    snapshotRequestId = state.snapshotRequestId,
+                    onSnapshotCaptured = onCaptured,
+                    keepAwake = breath != null,
+                    breath = breath?.amplitude ?: 0f,
                     specimen = specimen,
-                    shardCount = state.shards.size,
-                    activeTool = state.activeTool,
-                    tomographyEnabled = state.tomographyEnabled,
-                    rmsEnergy = state.rmsEnergy,
+                    shards = state.shards,
+                    activeTool = if (breath == null) state.activeTool else StudioTool.ORBIT,
+                    tomographyEnabled = state.tomographyEnabled && breath == null,
                     modeEnergies = state.modeEnergies,
-                    shockwaves = state.shockwaves,
                     tilt = tilt,
                     annealFlash = state.annealFlash,
                     onStrike = onStrike,
@@ -246,9 +297,27 @@ fun StudioScreen(
                     onCleaveEnd = onCleaveEnd
                 )
 
+                if (breath == null && !state.isCleaved) {
+                    Surface(
+                        onClick = onToggleBreathing,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 6.dp)
+                            .testTag("breathe"),
+                        color = ObsidianVoid.copy(alpha = 0.76f),
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, CopperGold.copy(alpha = 0.35f))
+                    ) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Outlined.Spa, null, tint = CopperGold, modifier = Modifier.size(16.dp))
+                            Text("Respirar · 1 min", color = QuartzIvory, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+
                 // Anneal floating chip appears only when cleaved into shards
                 androidx.compose.animation.AnimatedVisibility(
-                    visible = state.isCleaved,
+                    visible = state.isCleaved && breath == null,
                     enter = fadeIn(),
                     exit = fadeOut(),
                     modifier = Modifier
@@ -278,114 +347,144 @@ fun StudioScreen(
                 }
             }
 
-            // 4. Sleek Telemetry Pill Card (Fundamental / Dureza / Sistema)
-            TelemetryPillCard(
-                specimen = specimen,
-                liveHz = state.lastStruckFrequencyHz ?: specimen.fundamentalHz
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // 5. Continuous Glowing Lavender Oscilloscope Peak Ribbon
-            AcousticSpectrumRibbon(
-                modeEnergies = state.modeEnergies,
-                waveform = state.waveform,
-                rmsEnergy = state.rmsEnergy,
-                accentColor = accent,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // 6. Three-Segment Mode Switcher (Golpear | Frotar | Fracturar)
-            ModeCapsuleSelector(
-                activeTool = state.activeTool,
-                accentColor = accent,
-                onSelectTool = onSelectTool
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // 7. Primary Lavender CTA ("Cristalizar frase") + Outlined "Tomografía" Pill
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (breath != null) {
+                Text(
+                    text = "${breath.cycle + 1}  /  6     ·     ${breath.remaining} s",
+                    color = CopperGold,
+                    style = MaterialTheme.typography.labelMedium,
+                    letterSpacing = 2.sp
+                )
+                Spacer(Modifier.height(12.dp))
+                Canvas(Modifier.fillMaxWidth(0.55f).height(8.dp)) {
+                    val half = size.width * 0.5f
+                    val span = half * breath.amplitude
+                    drawLine(HairlineOutline, Offset(0f,center.y), Offset(size.width,center.y), 2.dp.toPx())
+                    drawLine(accent, Offset(half-span,center.y), Offset(half+span,center.y), 2.dp.toPx())
+                    drawCircle(QuartzIvory, 3.dp.toPx(), Offset(half-span,center.y))
+                    drawCircle(QuartzIvory, 3.dp.toPx(), Offset(half+span,center.y))
+                }
+                Spacer(Modifier.height(16.dp))
                 Surface(
-                    onClick = onOpenCrystallize,
-                    shape = RoundedCornerShape(30.dp),
-                    color = Color.Transparent,
-                    modifier = Modifier
-                        .weight(1.65f)
-                        .height(54.dp)
-                        .background(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(AmethystSoft, AmethystGlow, AmethystDeep)
-                            ),
-                            shape = RoundedCornerShape(30.dp)
-                        )
-                        .testTag("crystallize_fab")
+                    onClick = onToggleBreathing,
+                    shape = CircleShape,
+                    color = accent.copy(alpha = 0.1f),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.4f))
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                    Text("Terminar sesión", color = QuartzIvory,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp))
+                }
+                Spacer(Modifier.height(24.dp))
+            } else {
+                // 4. Sleek Telemetry Pill Card (Fundamental / Dureza / Sistema)
+                TelemetryPillCard(
+                    specimen = specimen,
+                    liveHz = state.lastStruckFrequencyHz ?: specimen.fundamentalHz
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // 5. Continuous Glowing Lavender Oscilloscope Peak Ribbon
+                AcousticSpectrumRibbon(
+                    modeEnergies = state.modeEnergies,
+                    waveform = state.waveform,
+                    rmsEnergy = state.rmsEnergy,
+                    accentColor = accent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(36.dp)
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                // 6. Three-Segment Mode Switcher (Golpear | Frotar | Fracturar)
+                ModeCapsuleSelector(
+                    activeTool = state.activeTool,
+                    accentColor = accent,
+                    onSelectTool = onSelectTool
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // 7. Primary Lavender CTA ("Cristalizar frase") + Outlined "Tomografía" Pill
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = onOpenCrystallize,
+                        shape = RoundedCornerShape(30.dp),
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .weight(1.45f)
+                            .height(54.dp)
+                            .background(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(AmethystSoft, AmethystGlow, AmethystDeep)
+                                ),
+                                shape = RoundedCornerShape(30.dp)
+                            )
+                            .testTag("crystallize_fab")
                     ) {
-                        CrystalEmblemIcon(
-                            color = ObsidianVoid,
-                            strokeWidthPx = 2.8f,
-                            modifier = Modifier.size(width = 16.dp, height = 22.dp)
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = stringResource(R.string.action_crystallize),
-                            fontFamily = CormorantFontFamily,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 21.sp,
-                            color = ObsidianVoid
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CrystalEmblemIcon(
+                                color = ObsidianVoid,
+                                strokeWidthPx = 2.8f,
+                                modifier = Modifier.size(width = 16.dp, height = 22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(R.string.action_crystallize),
+                                fontFamily = CormorantFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 19.sp,
+                                maxLines = 1,
+                                color = ObsidianVoid
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = onToggleTomography,
+                        shape = RoundedCornerShape(30.dp),
+                        color = if (state.tomographyEnabled) Color(0xFF1A1424) else ObsidianVoid,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = if (state.tomographyEnabled) accent.copy(alpha = 0.72f) else QuartzIvory.copy(alpha = 0.25f)
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(54.dp)
+                            .testTag("toggle_tomography_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Layers,
+                                contentDescription = null,
+                                tint = if (state.tomographyEnabled) accent else QuartzIvory.copy(alpha = 0.85f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.action_tomography),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (state.tomographyEnabled) QuartzIvory else QuartzIvory.copy(alpha = 0.85f),
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
 
-                Surface(
-                    onClick = onToggleTomography,
-                    shape = RoundedCornerShape(30.dp),
-                    color = if (state.tomographyEnabled) Color(0xFF1A1424) else ObsidianVoid,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (state.tomographyEnabled) accent.copy(alpha = 0.72f) else QuartzIvory.copy(alpha = 0.25f)
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(54.dp)
-                        .testTag("toggle_tomography_button")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Layers,
-                            contentDescription = null,
-                            tint = if (state.tomographyEnabled) accent else QuartzIvory.copy(alpha = 0.85f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.action_tomography),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (state.tomographyEnabled) QuartzIvory else QuartzIvory.copy(alpha = 0.85f),
-                            maxLines = 1
-                        )
-                    }
-                }
+                Spacer(modifier = Modifier.height(14.dp))
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }
@@ -404,7 +503,7 @@ private fun TelemetryPillCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 6.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Fundamental
@@ -413,8 +512,8 @@ private fun TelemetryPillCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                WaveformBarsIcon(color = CopperGold, modifier = Modifier.size(22.dp))
-                Spacer(modifier = Modifier.width(8.dp))
+                WaveformBarsIcon(color = CopperGold, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Column {
                     Text(
                         text = stringResource(R.string.label_fundamental),
@@ -428,7 +527,7 @@ private fun TelemetryPillCard(
                     ) { hz ->
                         Text(
                             text = "$hz Hz",
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.labelLarge,
                             color = QuartzIvory
                         )
                     }
@@ -448,8 +547,8 @@ private fun TelemetryPillCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                DiamondOutlineIcon(color = CopperGold, modifier = Modifier.size(22.dp))
-                Spacer(modifier = Modifier.width(8.dp))
+                DiamondOutlineIcon(color = CopperGold, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Column {
                     Text(
                         text = stringResource(R.string.label_mohs),
@@ -463,7 +562,7 @@ private fun TelemetryPillCard(
                     }
                     Text(
                         text = mohsLabel,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.labelLarge,
                         color = QuartzIvory
                     )
                 }
@@ -482,8 +581,8 @@ private fun TelemetryPillCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                TetrahedronOutlineIcon(color = CopperGold, modifier = Modifier.size(22.dp))
-                Spacer(modifier = Modifier.width(8.dp))
+                TetrahedronOutlineIcon(color = CopperGold, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Column {
                     Text(
                         text = stringResource(R.string.label_system),
@@ -492,7 +591,7 @@ private fun TelemetryPillCard(
                     )
                     Text(
                         text = specimen.crystalSystem.displayName.lowercase(),
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.labelLarge,
                         color = QuartzIvory,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

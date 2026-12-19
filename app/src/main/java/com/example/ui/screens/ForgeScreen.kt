@@ -292,10 +292,9 @@ private fun ForgeChamberHero(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Science, contentDescription = null, tint = heatColor, modifier = Modifier.size(20.dp))
-                        Text(stringResource(R.string.forge_title), style = MaterialTheme.typography.headlineSmall)
-                    }
+                    Text(stringResource(R.string.forge_title), modifier = Modifier.weight(1f),
+                        fontFamily = com.example.ui.theme.CormorantFontFamily,
+                        style = MaterialTheme.typography.headlineMedium)
                     Surface(
                         shape = MaterialTheme.shapes.extraLarge,
                         color = if (isSuperheated) heatColor.copy(alpha = 0.30f) else MaterialTheme.colorScheme.surfaceContainer,
@@ -326,7 +325,7 @@ private fun ForgeChamberHero(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(148.dp),
+                        .height(194.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -372,29 +371,36 @@ private fun ForgeChamberHero(
                     }
 
                     // Orbiting Alpha & Beta Crystals spiraling inward
-                    val spiral = if (isForging) (1f - forgeProgress * 0.72f) else 1f
+                    val spiral = 1f - forgeProgress
+                    val orbit = if (isForging) forgeProgress * forgeProgress * 12.57f else 0f
                     val orbitDist = 82f * spiral * (1f - pressureFactor * 0.22f)
                     if (alpha != null) {
                         MiniCrystalCanvas(
                             specimen = alpha,
+                            yaw = orbitAngle,
                             modifier = Modifier
-                                .size(68.dp)
+                                .size(114.dp)
                                 .graphicsLayer {
-                                    translationX = cos(orbitAngle) * orbitDist * density
-                                    translationY = sin(orbitAngle) * 16f * density
-                                    rotationZ = orbitAngle * 35f
+                                    translationX = cos(orbit) * orbitDist * density
+                                    translationY = sin(orbit) * 32f * spiral * density
+                                    scaleX = 1f - forgeProgress * 0.65f
+                                    scaleY = scaleX
+                                    rotationZ = -8f
                                 }
                         )
                     }
                     if (beta != null) {
                         MiniCrystalCanvas(
                             specimen = beta,
+                            yaw = -orbitAngle,
                             modifier = Modifier
-                                .size(68.dp)
+                                .size(114.dp)
                                 .graphicsLayer {
-                                    translationX = cos(orbitAngle + PI.toFloat()) * orbitDist * density
-                                    translationY = sin(orbitAngle + PI.toFloat()) * 16f * density
-                                    rotationZ = -orbitAngle * 35f
+                                    translationX = cos(orbit + PI.toFloat()) * orbitDist * density
+                                    translationY = sin(orbit + PI.toFloat()) * 32f * spiral * density
+                                    scaleX = 1f - forgeProgress * 0.65f
+                                    scaleY = scaleX
+                                    rotationZ = 8f
                                 }
                         )
                     }

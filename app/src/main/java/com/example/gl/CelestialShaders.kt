@@ -74,7 +74,7 @@ object CelestialShaders {
                 vec2 d = gv - offs * 0.65;
                 float dist = length(d);
                 float twinkle = 0.62 + 0.38 * sin(uTime * speed + h * 42.0);
-                float core = smoothstep(0.09, 0.0, dist);
+                float core = (1.-smoothstep(0.,0.09,dist));
                 float rays = 0.0;
                 if (h > 0.965) {
                     // JWST diffraction spikes
@@ -149,12 +149,13 @@ object CelestialShaders {
                 vec2 rel = p - mPos;
                 float proj = dot(rel, dir);
                 float perp = length(rel - dir * proj);
-                float trail = smoothstep(0.012, 0.0, perp) * smoothstep(-0.34, 0.0, proj) * smoothstep(0.03, 0.0, proj);
+                float trail = (1.-smoothstep(0.,0.012,perp)) * smoothstep(-0.34, 0.0, proj) * (1.-smoothstep(0.,0.03,proj));
                 col += vec3(0.82, 0.96, 1.0) * trail * (1.0 - t) * 1.3;
             }
 
             // Soft vignette + supernova flash boost
-            col *= 1.0 - smoothstep(0.55, 1.35, r) * 0.55;
+            vec2 frame = smoothstep(vec2(0.),vec2(0.135),min(vUv,1.-vUv));
+            col = mix(vec3(0.02745,0.02353,0.03529),col*0.68,frame.x*frame.y);
             col += mix(uPrimaryColor, vec3(1.0), 0.6) * uFlash * exp(-r * 1.8) * 0.85;
 
             gl_FragColor = vec4(col, 1.0);
@@ -162,12 +163,14 @@ object CelestialShaders {
     """
 
     // ---------------------------------------------------------------------------------------------
-    // 2. PHOTOREALISTIC 3D CRYSTAL SHADER: FRESNEL + GGX BRDF + IRIDESCENCE + DISPERSION + CHLADNI
+    // 2. PHOTOREALISTIC 3D CRYSTAL SHADER: FRESNEL + STUDIO LIGHTS + INCLUSIONS + CHLADNI
     // ---------------------------------------------------------------------------------------------
     const val CRYSTAL_VERT = """
         attribute vec3 aPosition;
         attribute vec3 aNormal;
         attribute vec3 aBarycentric;
+        attribute float aGrowth;
+        uniform float uBirth;
 
         uniform mat4 uMvpMatrix;
         uniform mat4 uModelMatrix;
@@ -181,12 +184,20 @@ object CelestialShaders {
         varying vec3 vLocalPos;
         varying vec3 vBary;
         varying float vWave;
+        varying float vGrowth;
 
         void main() {
             // Live 3D Chladni standing-wave micro-displacement synced with audio energy
             float wave = sin(aPosition.y * uChladniM * 3.2 + uTime * 7.5)
                        * cos(atan(aPosition.z, aPosition.x) * uChladniN - uTime * 4.2);
-            vec3 displaced = aPosition + aNormal * wave * (0.008 + uEnergy * 0.048);
+            vGrowth = aGrowth;
+            vec3 displaced = aPosition;
+            if (aGrowth >= 0.0) {
+                float start = aGrowth * 0.46;
+                float rise = smoothstep(start,start+0.84,uBirth);
+                displaced.y = mix(-0.82,aPosition.y,rise);
+                displaced *= 1.0 + wave * 0.009 * uEnergy;
+            }
 
             vec4 worldPos = uModelMatrix * vec4(displaced, 1.0);
             vWorldPos = worldPos.xyz;
@@ -206,6 +217,7 @@ object CelestialShaders {
         varying vec3 vLocalPos;
         varying vec3 vBary;
         varying float vWave;
+        varying float vGrowth;
 
         uniform vec3 uCameraPos;
         uniform vec3 uLightDir;
@@ -218,83 +230,67 @@ object CelestialShaders {
         uniform float uTomography;
         uniform float uHeatGlow;
 
-        // Thin-film interference spectral rainbow (bismuth / labradorite optics)
-        vec3 thinFilmSpectrum(float phase) {
-            vec3 a = vec3(0.5);
-            vec3 b = vec3(0.5);
-            vec3 c = vec3(1.0);
-            vec3 d = vec3(0.00, 0.33, 0.67);
-            return a + b * cos(6.28318 * (c * phase + d));
+        uniform mat4 uModelMatrix;
+        // Layered inclusions in object space, sampled along a bent view ray.
+        float grain(vec3 p) {
+            p = fract(p * vec3(0.1031,0.1137,0.1379));
+            p += dot(p,p.yzx+19.19);
+            return fract((p.x+p.y)*p.z);
         }
 
-        // GGX Microfacet Specular Approximation
-        float specGGX(vec3 n, vec3 h, float roughness) {
-            float a = roughness * roughness;
-            float a2 = a * a;
-            float ndh = max(dot(n, h), 0.0);
-            float denom = ndh * ndh * (a2 - 1.0) + 1.0;
-            return a2 / max(0.001, 3.14159 * denom * denom);
+        float cloud(vec3 p) {
+            vec3 q = floor(p);
+            vec3 u = fract(p);
+            u = u*u*(3.0-2.0*u);
+            vec3 x = vec3(1.,0.,0.);
+            vec3 y = x.zxy;
+            vec3 z = x.yzx;
+            return mix(
+                mix(mix(grain(q),grain(q+x),u.x),mix(grain(q+y),grain(q+x+y),u.x),u.y),
+                mix(mix(grain(q+z),grain(q+z+x),u.x),mix(grain(q+z+y),grain(q+x+y+z),u.x),u.y),u.z);
         }
 
         void main() {
             vec3 N = normalize(vWorldNormal);
             vec3 V = normalize(uCameraPos - vWorldPos);
-            float ndv = abs(dot(N, V));
+            vec3 L = normalize(uLightDir);
+            float ndv = abs(dot(N,V));
+            float rim = pow(1.0-min(ndv,1.0),3.0);
+            float grit = grain(floor(vLocalPos*240.0));
+            float key = max(dot(N,L),0.0);
+            vec3 R = reflect(-V,N);
+            float strip = 1.0-smoothstep(0.015,0.095,abs(R.x+0.52+0.25*R.y));
+            float top = smoothstep(0.72,0.95,R.y);
+            vec3 softbox = vec3(0.76,0.86,1.)*(strip+top*0.68)
+                         + vec3(1.,0.78,0.56)*smoothstep(0.93,0.99,R.x);
+            if (vGrowth < 0.0) {
+                float stone = cloud(vLocalPos*23.0)*0.68+grit*0.32;
+                vec3 basalt = vec3(0.14,0.13,0.17)*(0.25+key)*stone
+                            + softbox*stone*stone*0.38 + uPrimaryColor*rim*0.09;
+                gl_FragColor = vec4(basalt,1.);
+                return;
+            }
 
-            // Schlick Fresnel reflection (strong grazing rim glow)
-            float fresnel = pow(max(0.0, 1.0 - ndv), 2.8);
-            float roughness = clamp(0.42 - (uMohs - 3.8) * 0.048, 0.08, 0.42);
-
-            // 3-point celestial lighting rig (Key, Cool Rim, Warm Fill)
-            vec3 L1 = normalize(uLightDir);
-            vec3 L2 = normalize(vec3(-0.75, 0.45, -0.6));
-            vec3 L3 = normalize(vec3(0.35, -0.85, 0.45));
-            vec3 H1 = normalize(L1 + V);
-            vec3 H2 = normalize(L2 + V);
-
-            float diff1 = max(dot(N, L1), 0.0);
-            float diff2 = max(dot(N, L2), 0.0) * 0.55;
-            float spec1 = specGGX(N, H1, roughness);
-            float spec2 = specGGX(N, H2, roughness * 1.4) * 0.6;
-
-            // Chromatic prism dispersion along facet edges
-            float anglePhase = dot(N, vec3(0.6, 0.7, 0.4)) + ndv * 1.85 + uTime * 0.14;
-            vec3 iridescence = thinFilmSpectrum(anglePhase);
-            vec3 refractedCore = mix(uPrimaryColor, uSecondaryColor, smoothstep(-0.9, 0.9, vLocalPos.y + vLocalPos.x * 0.4));
-
-            // Internal stratified mineral veins
-            float veinPattern = abs(sin(vLocalPos.y * 9.5 + sin(vLocalPos.x * 4.5) * 0.7));
-            float veinMask = smoothstep(0.84, 0.99, veinPattern);
-
-            // Beer-Lambert internal depth absorption
-            float thickness = clamp(1.0 - ndv * 0.55, 0.25, 1.0);
-            vec3 bodyColor = mix(refractedCore * 0.22, refractedCore * 0.85, thickness);
-            bodyColor += iridescence * (fresnel * 0.75 + 0.14);
-
-            // Subsurface internal scattering pulse synced with acoustic energy
-            float sss = pow(max(0.0, dot(-L1, V)), 2.5) * 0.45;
-            vec3 glowCore = mix(uPrimaryColor, vec3(1.0, 0.96, 0.9), 0.4) * (0.28 + uEnergy * 0.95 + sss);
-
-            // Sharp specular + chamfered crystal edge highlights
-            float minBary = min(vBary.x, min(vBary.y, vBary.z));
-            float edgeWire = smoothstep(0.06, 0.0, minBary);
-            vec3 edgeColor = mix(vec3(0.95, 1.0, 1.0), iridescence, 0.45);
-
-            // Standing-wave Chladni nodal glowing bands on facet surface
-            float chladniContour = smoothstep(0.16, 0.0, abs(vWave)) * uTomography * (0.30 + uEnergy * 0.95);
-
-            // Thermal Forge blackbody incandescence when heating
-            vec3 thermal = vec3(1.0, 0.45, 0.12) * uHeatGlow * 1.4;
-
-            vec3 color = bodyColor * (0.35 + diff1 * 0.85 + diff2 * 0.45)
-                       + glowCore * (0.30 + veinMask * 0.65)
-                       + vec3(1.0, 0.98, 0.95) * (spec1 * 1.6 + spec2 * 0.7)
-                       + edgeColor * edgeWire * (0.58 + uEnergy * 0.95 + fresnel * 0.4)
-                       + mix(uPrimaryColor, uSecondaryColor, 0.5) * chladniContour
-                       + thermal;
-
-            float alpha = clamp(uOpacity * (0.58 + fresnel * 0.40 + edgeWire * 0.35 + uEnergy * 0.18), 0.0, 0.98);
-            gl_FragColor = vec4(color, alpha);
+            vec3 ray = refract(-V,N,0.64);
+            vec3 p = vLocalPos + vec3(dot(ray,uModelMatrix[0].xyz),
+                dot(ray,uModelMatrix[1].xyz),dot(ray,uModelMatrix[2].xyz))*0.23;
+            float mist = cloud(p*4.8)*0.55 + cloud(p*15.)*0.30 + cloud(p*52.)*0.15;
+            float plane = dot(p,vec3(3.2,5.1,-2.3)) + mist*1.35;
+            float fault = pow(max(0.,1.-abs(fract(plane)-0.5)*2.),18.);
+            float sparkle = smoothstep(0.85,1.,grit)*smoothstep(0.53,0.85,mist);
+            float core = smoothstep(0.26,0.79,mist+0.12*R.y);
+            vec3 tint = mix(uPrimaryColor,uSecondaryColor,0.52*smoothstep(0.5,0.94,mist));
+            vec3 gem = mix(tint*tint*tint*0.27,tint*1.14,core);
+            gem *= (0.32+key*0.5+0.42*abs(R.x)+0.4*rim);
+            gem += tint*(fault*0.42+sparkle+uEnergy*(0.30+core*0.42)+uHeatGlow);
+            gem += softbox*(0.25+rim*0.65+0.24*mist);
+            gem += vec3(1.,0.94,0.85)*pow(max(0.,dot(R,L)),24.+uMohs*7.);
+            float edge = min(vBary.x,min(vBary.y,vBary.z));
+            float glint = 1.-smoothstep(0.,0.016,edge);
+            gem += mix(tint,vec3(1.),0.65)*glint*(0.15+key*0.45+rim);
+            float contour = 1.-smoothstep(0.,0.075,abs(vWave));
+            gem += uTomography*(contour*0.65+glint*0.46)*vec3(0.7,0.92,1.);
+            gl_FragColor = vec4(gem,uOpacity-uTomography*0.31);
         }
     """
 

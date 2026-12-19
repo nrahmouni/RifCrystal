@@ -30,7 +30,7 @@
 
     <!-- Telemetry Labels -->
     <string name="label_mohs">Dureza</string>
-    <string name="label_fundamental">Fundamental</string>
+    <string name="label_fundamental">Tono</string>
     <string name="label_system">Sistema</string>
     <string name="label_shards">Fragmentos</string>
     <string name="label_formula">FÓRMULA FONÉTICA</string>
@@ -49,7 +49,7 @@
 
     <!-- Metamorphic Forge -->
     <string name="forge_title">Forja Metamórfica</string>
-    <string name="forge_subtitle">Somete dos fonolitos a presión tectónica y calor geotérmico. Agita el móvil para sobrecalentar el plasma.</string>
+    <string name="forge_subtitle">Somete dos fonolitos a presión tectónica y calor geotérmico. Agita el móvil para acelerar la fusión.</string>
     <string name="forge_slot_a">MINERAL ALFA</string>
     <string name="forge_slot_b">MINERAL BETA</string>
     <string name="forge_pressure">Presión tectónica</string>
@@ -58,8 +58,8 @@
     <string name="forge_forging">Recristalizando red atómica…</string>
     <string name="forge_consonance">CONSONANCIA ACÚSTICA</string>
     <string name="forge_select_two">Elige dos especímenes distintos para iniciar la fusión</string>
-    <string name="forge_shake_hint">Agitar acelera el crisol</string>
-    <string name="forge_superheated">PLASMA SOBRECALENTADO</string>
+    <string name="forge_shake_hint">Agita para acelerar</string>
+    <string name="forge_superheated">Plasma activo</string>
 
     <!-- Field Vault -->
     <string name="vault_title">Bóveda Celestial</string>

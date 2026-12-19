@@ -1,8 +1,10 @@
-<?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_phonolith_emblem_1797720289666"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#503074" android:pathData="M54,23 L71,42 L73,70 L54,85 L35,70 L37,42 Z"/>
+    <path android:fillColor="#D7AEFF" android:pathData="M54,23 L54,56 L37,42 Z"/>
+    <path android:fillColor="#9665D3" android:pathData="M54,23 L71,42 L54,56 Z M35,70 L54,56 L54,85 Z"/>
+    <path android:fillColor="#371F54" android:pathData="M54,56 L71,42 L73,70 Z"/>
+    <path android:strokeColor="#F3D0A4" android:strokeWidth="1.25" android:strokeLineJoin="round"
+        android:pathData="M54,23 L71,42 L73,70 L54,85 L35,70 L37,42 Z M54,23 L54,85 M37,42 L54,56 L71,42 M35,70 L54,56 L73,70"/>
+</vector>

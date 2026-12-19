@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,12 +53,15 @@ import com.example.ui.theme.QuartzIvory
 fun PhonolithApp(
     viewModel: PhonolithViewModel
 ) {
+    val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val tilt by viewModel.tiltState.collectAsStateWithLifecycle()
 
     BackHandler(enabled = uiState.destination != AppDestination.STUDIO) {
         viewModel.selectDestination(AppDestination.STUDIO)
     }
+
+    BackHandler(enabled = uiState.breath != null) { viewModel.toggleBreathing() }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
@@ -67,7 +71,7 @@ fun PhonolithApp(
             containerColor = ObsidianVoid,
             contentWindowInsets = WindowInsets.safeDrawing,
             bottomBar = {
-                if (!useRail) {
+                if (!useRail && uiState.breath == null) {
                     EditorialBottomBar(
                         current = uiState.destination,
                         onSelect = viewModel::selectDestination
@@ -80,7 +84,7 @@ fun PhonolithApp(
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useRail) {
+                if (useRail && uiState.breath == null) {
                     NavigationRail(containerColor = ObsidianVoid) {
                         listOf(
                             AppDestination.STUDIO to R.string.nav_studio,
@@ -104,6 +108,10 @@ fun PhonolithApp(
                     AppDestination.STUDIO -> StudioScreen(
                         state = uiState,
                         tilt = tilt,
+                        onToggleBreathing = viewModel::toggleBreathing,
+                        onBackdrop = viewModel::selectBackdrop,
+                        onCapture = viewModel::requestSnapshotCapture,
+                        onCaptured = { viewModel.handleCapturedSnapshot(context, it) },
                         onSelectTool = viewModel::selectTool,
                         onToggleTomography = viewModel::toggleTomography,
                         onToggleMute = viewModel::toggleMute,
@@ -140,6 +148,11 @@ fun PhonolithApp(
                     )
                 }
             }
+        }
+
+        uiState.statusBanner?.let { message ->
+            Text(message, color = QuartzIvory, modifier = Modifier.align(Alignment.Center)
+                .background(ObsidianVoid).padding(14.dp))
         }
 
         if (uiState.showCrystallizeSheet) {

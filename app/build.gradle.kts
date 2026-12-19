@@ -14,6 +14,10 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.phonolith.xvkqrm"
+    if (providers.gradleProperty("phonolithPreview").orNull == "true") {
+      applicationIdSuffix = ".respira"
+      versionNameSuffix = "-respira"
+    }
     minSdk = 24
     targetSdk = 37
     versionCode = 1

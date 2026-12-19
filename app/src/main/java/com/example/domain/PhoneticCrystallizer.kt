@@ -49,14 +49,17 @@ object PhoneticCrystallizer {
     )
 
     fun starterSpecimens(): List<PhonolithSpecimen> = listOf(
-        crystallize("Obsidiana violeta", fixedId = "starter_obsidiana").copy(
+        crystallize("Obsidiana violeta", fixedId = "starter_obsidiana").let { base -> base.copy(
+            acousticModes = base.acousticModes.map { mode ->
+                mode.copy(frequencyHz = mode.frequencyHz * 146f / base.acousticModes.first().frequencyHz)
+            },
             mineralName = "Obsidiana violeta",
             crystalSystem = CrystalSystem.TRIGONAL,
             mohsHardness = 7.0f,
             fundamentalHz = 146f,
             primaryAccentArgb = 0xFFB784F5,
             secondaryAccentArgb = 0xFFC99B72
-        ),
+        ) },
         crystallize("Relámpago de cuarzo", fixedId = "starter_relampago"),
         crystallize("Bruma volcánica", fixedId = "starter_bruma"),
         crystallize("Eco del abismo", fixedId = "starter_abismo")

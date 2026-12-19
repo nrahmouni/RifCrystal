@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.lerp
+import com.example.gl.CrystalMeshBuilder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -589,68 +592,67 @@ private fun skewOffset(idx: Int, radius: Float): Float = (idx % 2 * 2 - 1) * rad
 
 private fun sqrtApprox(value: Float): Float = kotlin.math.sqrt(value.coerceAtLeast(0.1f))
 
-/**
- * Compact static crystal renderer used for live Crystallize preview, Forge specimen slots,
- * and Vault mineral cards.
- */
+/** Low-detail projection of the chamber mesh for lists and the forge. */
 @Composable
 fun MiniCrystalCanvas(
     specimen: PhonolithSpecimen,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    yaw: Float = 0f
 ) {
-    val primary = Color(specimen.primaryAccentArgb)
-    val secondary = Color(specimen.secondaryAccentArgb)
-    val bgColor = MaterialTheme.colorScheme.surface
-
+    val miniature = remember(specimen) { Miniature(specimen) }
     Canvas(modifier = modifier) {
-        val center = Offset(size.width * 0.5f, size.height * 0.5f)
-        val r = min(size.width, size.height) * 0.42f
-        val verts = specimen.outerPolygon.map { Offset(center.x + it.x * r, center.y + it.y * r) }
-        if (verts.size < 3) return@Canvas
+        with(miniature) { render(yaw) }
+    }
+}
 
-        val path = Path().apply {
-            moveTo(verts.first().x, verts.first().y)
-            for (i in 1 until verts.size) lineTo(verts[i].x, verts[i].y)
-            close()
-        }
+private class Miniature(specimen: PhonolithSpecimen) {
+    private val mesh = CrystalMeshBuilder.buildSpecimenMesh(specimen, miniature = true)
+    private val data = mesh.vertexBuffer
+    private val stride = CrystalMeshBuilder.FLOATS_PER_VERTEX
+    private val path = Path()
+    private val order = LongArray(mesh.vertexCount / 3)
+    private val primary = Color(specimen.primaryAccentArgb)
+    private val secondary = Color(specimen.secondaryAccentArgb)
+    private val outline = Stroke(0.75f)
 
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(primary.copy(alpha = 0.25f), Color.Transparent),
-                center = center,
-                radius = r * 1.25f
-            ),
-            radius = r * 1.25f,
-            center = center
-        )
-
-        clipPath(path) {
-            drawPath(
-                path = path,
-                brush = Brush.linearGradient(
-                    colors = listOf(primary.copy(alpha = 0.45f), bgColor, secondary.copy(alpha = 0.42f))
-                )
-            )
-            val apex = Offset(center.x - r * 0.1f, center.y - r * 0.12f)
-            verts.forEachIndexed { idx, v ->
-                val next = verts[(idx + 1) % verts.size]
-                val facet = Path().apply {
-                    moveTo(apex.x, apex.y)
-                    lineTo(v.x, v.y)
-                    lineTo(next.x, next.y)
-                    close()
-                }
-                drawPath(
-                    path = facet,
-                    color = if (idx % 2 == 0) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.22f)
-                )
+    fun DrawScope.render(yaw: Float) {
+        val c = cos(yaw)
+        val s = sin(yaw)
+        val radius = size.minDimension * 0.34f
+        val origin = center
+        drawCircle(Brush.radialGradient(listOf(primary.copy(alpha = 0.26f), Color.Transparent)),
+            size.minDimension * 0.5f)
+        // Pack quantized depth and face index into one sortable key, without per-face objects.
+        var count = 0
+        for (face in order.indices) {
+            val i = face * 3 * stride
+            val nz = c * data[i + 5] - s * data[i + 3]
+            if (nz < 0f) continue
+            var depth = 0f
+            for (j in 0..2) {
+                val k = i + j * stride
+                depth += c * data[k + 2] - s * data[k]
             }
+            order[count++] = ((depth * 10000).toLong() shl 32) or i.toLong()
         }
-
-        drawPath(
-            path = path,
-            brush = Brush.linearGradient(colors = listOf(Color.White.copy(alpha = 0.8f), primary, secondary)),
-            style = Stroke(width = 2f)
-        )
+        java.util.Arrays.sort(order, 0, count)
+        for (index in 0 until count) {
+            val i = order[index].toInt()
+            path.rewind()
+            for (j in 0..2) {
+                val k = i + j * stride
+                val x = origin.x + radius * (c * data[k] + s * data[k + 2])
+                val y = origin.y - radius * (data[k + 1] - 0.1f)
+                if (j == 0) path.moveTo(x,y) else path.lineTo(x,y)
+            }
+            path.close()
+            val nx = c * data[i + 3] + s * data[i + 5]
+            val key = (0.44f - nx * 0.4f + data[i + 4] * 0.53f).coerceIn(0f,1f)
+            val basalt = data[i + 9] < 0f
+            val tint = if (basalt) Color(0xFF504C5A) else lerp(primary, secondary, 0.26f * key)
+            val body = lerp(Color(0xFF17111F), tint, key)
+            drawPath(path, if (!basalt && key > 0.82f) lerp(body, Color.White, (key-0.82f)*4f) else body)
+            if (!basalt) drawPath(path, Color.White.copy(alpha = key * 0.5f), style = outline)
+        }
     }
 }

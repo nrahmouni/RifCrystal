@@ -48,7 +48,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -120,16 +119,14 @@ fun VaultScreen(
                     .widthIn(max = 680.dp)
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.Diamond, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
-                        Text(stringResource(R.string.vault_title), style = MaterialTheme.typography.headlineSmall)
-                    }
-
+                    Text(stringResource(R.string.vault_title),
+                        fontFamily = com.example.ui.theme.CormorantFontFamily,
+                        style = MaterialTheme.typography.headlineLarge)
                     // Toggle Lista vs Constelación estelar
                     Surface(
                         shape = MaterialTheme.shapes.extraLarge,
@@ -154,13 +151,6 @@ fun VaultScreen(
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = stringResource(R.string.vault_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
                 Spacer(modifier = Modifier.height(14.dp))
 
                 if (state.specimens.isEmpty()) {
@@ -376,16 +366,13 @@ private fun VaultSpecimenCard(
         ) {
             MiniCrystalCanvas(
                 specimen = specimen,
-                modifier = Modifier
-                    .size(64.dp)
-                    .graphicsLayer {
-                        rotationZ = spinDeg * 0.2f + (specimen.id.hashCode() % 30)
-                    }
+                yaw = spinDeg * (PI.toFloat() / 180f),
+                modifier = Modifier.size(78.dp)
             )
             Spacer(modifier = Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(specimen.mineralName, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(specimen.mineralName, modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Surface(
                         shape = MaterialTheme.shapes.extraSmall,
                         color = if (specimen.isHybrid) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh

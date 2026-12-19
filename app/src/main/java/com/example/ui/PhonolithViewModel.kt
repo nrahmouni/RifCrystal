@@ -1,6 +1,8 @@
 package com.example.ui
 
 import android.app.Application
+import android.os.SystemClock
+import com.example.domain.Breath
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.runtime.Immutable
@@ -49,8 +51,8 @@ data class PhonolithUiState(
     val shards: List<CrystalShard> = emptyList(),
     val activeTool: StudioTool = StudioTool.STRIKE,
     val backdrop: ChamberBackdrop = ChamberBackdrop.DEEP_NEBULA,
-    val tomographyEnabled: Boolean = true,
-    val immersiveMode: Boolean = false,
+    val tomographyEnabled: Boolean = false,
+    val breath: Breath? = null,
     val showFps: Boolean = true,
     val currentFps: Int = 60,
     val muted: Boolean = false,
@@ -168,24 +170,33 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun onHostResume() {
+        audioEngine.setMuted(_uiState.value.muted)
         audioEngine.start()
         tiltSensor.start()
     }
 
     fun onHostPause() {
+        stopBreathing()
+        audioEngine.setMuted(true)
         audioEngine.stopBow()
         audioEngine.setForgeDrone(0f, 0f)
         tiltSensor.stop()
     }
 
     fun selectDestination(dest: AppDestination) {
+        stopBreathing()
+        if (dest != AppDestination.FORGE && _uiState.value.isForging) {
+            forgeJob?.cancel()
+            audioEngine.setForgeDrone(0f, 0f)
+            _uiState.update { it.copy(isForging = false, forgeProgress = 0f) }
+        }
         if (dest != AppDestination.STUDIO) {
             audioEngine.stopBow()
         }
         _uiState.update {
             it.copy(
                 destination = dest,
-                immersiveMode = false,
+                breath = null,
                 bowPoint = null,
                 cleaveLineStart = null,
                 cleaveLineEnd = null
@@ -210,8 +221,35 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(backdrop = backdrop) }
     }
 
-    fun toggleImmersiveMode() {
-        _uiState.update { it.copy(immersiveMode = !it.immersiveMode) }
+    private var breathingJob: Job? = null
+
+    private fun stopBreathing() {
+        breathingJob?.cancel()
+        breathingJob = null
+        _uiState.update { it.copy(breath = null) }
+    }
+
+    fun toggleBreathing() {
+        if (_uiState.value.breath != null) return stopBreathing()
+        val specimen = _uiState.value.activeSpecimen ?: return
+        audioEngine.stopBow()
+        breathingJob = viewModelScope.launch {
+            val start = SystemClock.elapsedRealtime()
+            var lastInhale: Boolean? = null
+            while (isActive) {
+                val elapsed = SystemClock.elapsedRealtime() - start
+                if (elapsed >= Breath.DURATION) break
+                val breath = Breath(elapsed)
+                if (lastInhale != breath.inhale) {
+                    audioEngine.strikeCrystal(specimen.acousticModes, breath.pitch,
+                        specimen.mohsHardness, 0.1f, 0.32f)
+                    lastInhale = breath.inhale
+                }
+                _uiState.update { it.copy(breath = breath) }
+                delay(32)
+            }
+            _uiState.update { it.copy(breath = null) }
+        }
     }
 
     fun toggleTomography() {
@@ -243,6 +281,7 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun handleCapturedSnapshot(context: Context, bitmap: Bitmap?) {
+        _uiState.update { it.copy(snapshotRequestId = 0L) }
         if (bitmap == null) {
             showTransientBanner("No se pudo capturar la imagen")
             return
@@ -344,7 +383,7 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
 
         val worldCenter = PhoneticCrystallizer.shardLocalToWorld(hitShard.centroid, hitShard)
         val distFromCenter = hypot(normalizedPoint.x - worldCenter.x, normalizedPoint.y - worldCenter.y)
-        val veinBandShift = 1f + ((0.5f - normalizedPoint.y).coerceIn(-0.45f, 0.45f) * 0.24f)
+        val veinBandShift = 1f + ((-normalizedPoint.y).coerceIn(-0.45f, 0.45f) * 0.24f)
         val finalPitchMult = hitShard.pitchMultiplier * veinBandShift
         val veinColor = specimen.veins[hitShard.veinIndex % specimen.veins.size].argbColor
 

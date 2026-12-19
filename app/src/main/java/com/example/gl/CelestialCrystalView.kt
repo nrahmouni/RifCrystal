@@ -38,7 +38,7 @@ import kotlin.math.sin
 /**
  * Full-screen Hardware-Accelerated OpenGL ES 2.0 Celestial Observatory & 3D Crystal Engine.
  * Renders volumetric nebula/starfield skybox, solid 3D faceted drusa crystals with Fresnel,
- * GGX specular, thin-film iridescence, Chladni wave displacement, harmonic orbital rings,
+ * softbox reflections, stratified inclusions, Chladni wave displacement, harmonic orbital rings,
  * rocket-plasma spark bursts, lightning arcs between shards, and live PNG capture.
  */
 class CelestialCrystalView(
@@ -64,6 +64,7 @@ class CelestialCrystalView(
     private var pinchStartDist = 0f
     private var startZoom = 4.6f
     private var primaryColorRgb = floatArrayOf(0.17f, 0.90f, 0.77f)
+    private var palette: Pair<Long, Long>? = null
     private var secondaryColorRgb = floatArrayOf(0.96f, 0.69f, 0.25f)
 
     init {
@@ -85,11 +86,14 @@ class CelestialCrystalView(
         heatGlow: Float = 0f
     ) {
         activeTool = tool
-        primaryColorRgb = argbToRgb(specimen.primaryAccentArgb)
-        secondaryColorRgb = argbToRgb(specimen.secondaryAccentArgb)
+        if (palette?.first != specimen.primaryAccentArgb || palette?.second != specimen.secondaryAccentArgb) {
+            palette = specimen.primaryAccentArgb to specimen.secondaryAccentArgb
+            primaryColorRgb = argbToRgb(specimen.primaryAccentArgb)
+            secondaryColorRgb = argbToRgb(specimen.secondaryAccentArgb)
+        }
         renderer.pushState(
             specimen = specimen,
-            shardCount = shards.size,
+            shards = shards,
             backdropMode = backdrop.shaderIndex.toFloat(),
             tomography = tomography,
             energy = (modeEnergies.sum() / 3.2f).coerceIn(0f, 1.4f),
@@ -144,8 +148,10 @@ class CelestialCrystalView(
             return true
         }
 
+        if (pinchStartDist > 0f && event.actionMasked == MotionEvent.ACTION_MOVE) return true
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
                 pinchStartDist = 0f
                 lastTouchX = event.x
                 lastTouchY = event.y
@@ -187,11 +193,11 @@ class CelestialCrystalView(
 
                 when (activeTool) {
                     StudioTool.ORBIT -> {
-                        renderer.addOrbitImpulse(dx * 0.42f, dy * 0.35f)
+                        queueEvent { renderer.addOrbitImpulse(dx * 1.8f, dy * 1.5f) }
                     }
                     StudioTool.STRIKE -> {
                         // Gentle drag orbits crystal slightly while glissando striking
-                        renderer.addOrbitImpulse(dx * 0.16f, dy * 0.12f)
+                        queueEvent { renderer.addOrbitImpulse(dx, dy * 0.75f) }
                         if (accumulatedMove > radius * 0.32f) {
                             accumulatedMove = 0f
                             onStrike(norm)
@@ -215,7 +221,8 @@ class CelestialCrystalView(
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (activeTool == StudioTool.STRIKE && event.eventTime - lastDownTime < 220L) {
+                parent?.requestDisallowInterceptTouchEvent(false)
+                if (pinchStartDist == 0f && activeTool == StudioTool.STRIKE && event.eventTime - lastDownTime < 220L) {
                     lastTapUpTime = SystemClock.uptimeMillis()
                 }
                 if (activeTool == StudioTool.BOW) onBowEnd()
@@ -253,10 +260,14 @@ class CelestialRenderer(
     private lateinit var dynamicLineBuffer: FloatBuffer
 
     private val particlePool = ParticleSystemPool(540)
+    private var birthTime = 0f
     private var currentSpecimenId = ""
-    private var pendingSpecimen: PhonolithSpecimen? = null
+    @Volatile private var pendingSpecimen: PhonolithSpecimen? = null
     private var crystalMesh: CrystalMeshData? = null
-    private val shardMeshes = Array(4) { CrystalMeshBuilder.buildShardMesh(6, 0.56f, it + 1) }
+    @Volatile private var pendingShards = emptyList<CrystalShard>()
+    private var fragments = emptyList<CrystalShard>()
+    private var shardMeshes = emptyList<CrystalMeshData>()
+    private val touchProjection = FloatArray(16)
 
     // Camera & matrices (reused every frame for zero GC allocation)
     private val projMatrix = FloatArray(16)
@@ -265,14 +276,14 @@ class CelestialRenderer(
     private val mvpMatrix = FloatArray(16)
     private val vpMatrix = FloatArray(16)
 
-    @Volatile var cameraDistance = 4.5f
+    @Volatile var cameraDistance = 3.85f
     private var yaw = 0f
-    private var pitch = 14f
-    private var yawVel = 14f
+    private var pitch = 9f
+    @Volatile var breath = 0f
+    private var yawVel = 5f
     private var pitchVel = 0f
 
     // Scene state pushed from Compose
-    @Volatile private var shardCount = 1
     @Volatile private var backdropMode = 0f
     @Volatile private var tomography = 1f
     @Volatile private var audioEnergy = 0f
@@ -315,7 +326,7 @@ class CelestialRenderer(
 
     fun pushState(
         specimen: PhonolithSpecimen,
-        shardCount: Int,
+        shards: List<CrystalShard>,
         backdropMode: Float,
         tomography: Boolean,
         energy: Float,
@@ -325,10 +336,8 @@ class CelestialRenderer(
         primary: FloatArray,
         secondary: FloatArray
     ) {
-        if (specimen.id != currentSpecimenId) {
-            pendingSpecimen = specimen
-        }
-        this.shardCount = shardCount.coerceIn(1, 4)
+        pendingSpecimen = specimen
+        pendingShards = shards
         this.backdropMode = backdropMode
         this.tomography = if (tomography) 1f else 0f
         this.audioEnergy = energy
@@ -432,7 +441,11 @@ class CelestialRenderer(
         pixelRatio = (surfaceWidth / 420f).coerceIn(1.2f, 3.5f)
         GLES20.glViewport(0, 0, surfaceWidth, surfaceHeight)
         val aspect = surfaceWidth.toFloat() / surfaceHeight.toFloat()
-        Matrix.perspectiveM(projMatrix, 0, 46f, aspect, 0.5f, 40f)
+        val extent = 0.2122f / minOf(1f, aspect)
+        // The finger and sliced polygons share a screen-space radius of 42% of the short side.
+        val ry = 0.5f / (0.42f * minOf(aspect, 1f))
+        Matrix.orthoM(touchProjection, 0, -ry * aspect, ry * aspect, -ry, ry, -4f, 4f)
+        Matrix.frustumM(projMatrix, 0, -extent * aspect, extent * aspect, -extent, extent, 0.5f, 40f)
     }
 
     override fun onDrawFrame(gl: GL10?) {
@@ -453,11 +466,18 @@ class CelestialRenderer(
 
         // Swap in new crystal mesh if specimen changed
         val nextSpec = pendingSpecimen
-        if (nextSpec != null) {
-            pendingSpecimen = null
+        if (nextSpec != null && nextSpec.id != currentSpecimenId) {
+            birthTime = simTimeSec
             currentSpecimenId = nextSpec.id
             crystalMesh = CrystalMeshBuilder.buildSpecimenMesh(nextSpec)
             particlePool.emitBurst(0f, 0f, 0f, primaryColor[0], primaryColor[1], primaryColor[2], 70, 3.2f, 0.36f)
+        }
+
+        val pieces = pendingShards
+        if (pieces.size != fragments.size || pieces.indices.any { pieces[it].polygon !== fragments[it].polygon }) {
+            if (fragments.size > 1 && pieces.size == 1) birthTime = simTimeSec
+            fragments = pieces
+            shardMeshes = if (pieces.size > 1) pieces.map(CrystalMeshBuilder::buildShardMesh) else emptyList()
         }
 
         // Drain queued rocket/impact particle bursts
@@ -474,7 +494,7 @@ class CelestialRenderer(
         // Orbit physics with gentle auto-drift
         yaw += yawVel * dt
         pitch = (pitch + pitchVel * dt).coerceIn(-45f, 45f)
-        yawVel = yawVel * 0.94f + 12f * 0.06f
+        yawVel = yawVel * 0.94f + 4f * 0.06f
         pitchVel *= 0.90f
         flashEnergy = if (flashEnergy > 0.01f) flashEnergy * 0.89f else 0f
 
@@ -503,7 +523,7 @@ class CelestialRenderer(
         // 5. Rocket Plasma Sparks, Trails & Orbiting 3D Chladni Dust
         drawParticles()
 
-        // Optional PNG snapshot capture for 4K/high-res sharing
+        // PNG snapshot at the viewport resolution
         val cb = snapshotCallback
         if (cb != null) {
             snapshotCallback = null
@@ -526,7 +546,7 @@ class CelestialRenderer(
         GLES20.glUniform2f(GLES20.glGetUniformLocation(nebulaProg, "uTilt"), tiltX, tiltY)
         GLES20.glUniform3fv(GLES20.glGetUniformLocation(nebulaProg, "uPrimaryColor"), 1, primaryColor, 0)
         GLES20.glUniform3fv(GLES20.glGetUniformLocation(nebulaProg, "uSecondaryColor"), 1, secondaryColor, 0)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(nebulaProg, "uEnergy"), audioEnergy)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(nebulaProg, "uEnergy"), audioEnergy + breath * 0.3f)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(nebulaProg, "uBackdropMode"), backdropMode)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(nebulaProg, "uFlash"), maxOf(flashEnergy, annealFlash))
 
@@ -555,47 +575,41 @@ class CelestialRenderer(
         GLES20.glUniform3fv(GLES20.glGetUniformLocation(crystalProg, "uPrimaryColor"), 1, primaryColor, 0)
         GLES20.glUniform3fv(GLES20.glGetUniformLocation(crystalProg, "uSecondaryColor"), 1, secondaryColor, 0)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uTime"), simTimeSec)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uEnergy"), audioEnergy)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uEnergy"), audioEnergy + breath * 0.3f)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uMohs"), mohsHardness)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uOpacity"), 0.88f)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uOpacity"), 0.97f)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uTomography"), tomography)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uHeatGlow"), heatGlow)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uHeatGlow"), heatGlow + breath * 0.34f + annealFlash * 0.5f)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uChladniM"), chladniM)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uChladniN"), chladniN)
 
-        val bobY = sin(simTimeSec * 1.6f) * 0.08f
-        if (shardCount <= 1) {
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uBirth"), simTimeSec - birthTime)
+        val growth = GLES20.glGetAttribLocation(crystalProg, "aGrowth")
+        GLES20.glEnableVertexAttribArray(growth)
+        val bobY = sin(simTimeSec * 1.6f) * 0.035f
+        if (shardMeshes.isEmpty()) {
             Matrix.setIdentityM(modelMatrix, 0)
             Matrix.translateM(modelMatrix, 0, 0f, bobY, 0f)
             Matrix.rotateM(modelMatrix, 0, pitch, 1f, 0f, 0f)
             Matrix.rotateM(modelMatrix, 0, yaw, 0f, 1f, 0f)
-            val pulseScale = 1f + audioEnergy * 0.06f + annealFlash * 0.14f
+            val pulseScale = 1f + audioEnergy * 0.032f + annealFlash * 0.05f + breath * 0.075f
             Matrix.scaleM(modelMatrix, 0, pulseScale, pulseScale, pulseScale)
             Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
 
             drawSingleMesh(heroMesh, posLoc, normLoc, baryLoc)
         } else {
-            // Render cleaved floating shards orbiting in harmonious constellation
-            for (s in 0 until shardCount) {
-                val angle = (s.toFloat() / shardCount) * (2f * PI.toFloat()) + simTimeSec * 0.45f
-                val sep = 0.72f + audioEnergy * 0.22f
-                val sx = cos(angle) * sep
-                val sy = sin(simTimeSec * 2.1f + s * 1.7f) * 0.18f + (s % 2 * 2 - 1) * 0.16f
-                val sz = sin(angle) * sep * 0.65f
-
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uBirth"), 2f)
+            for (s in shardMeshes.indices) {
                 Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, sx, sy, sz)
-                Matrix.rotateM(modelMatrix, 0, pitch + s * 22f, 1f, 0f, 0f)
-                Matrix.rotateM(modelMatrix, 0, yaw * 1.25f + s * 75f, 0f, 1f, 0f)
-                Matrix.rotateM(modelMatrix, 0, s * 18f, 0f, 0f, 1f)
-                Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
-
+                Matrix.translateM(modelMatrix, 0, 0f, 0f, 0.06f * sin(simTimeSec * 1.8f + s))
+                Matrix.multiplyMM(mvpMatrix, 0, touchProjection, 0, modelMatrix, 0)
                 drawSingleMesh(shardMeshes[s], posLoc, normLoc, baryLoc)
             }
         }
 
         GLES20.glDisableVertexAttribArray(posLoc)
         GLES20.glDisableVertexAttribArray(normLoc)
+        GLES20.glDisableVertexAttribArray(growth)
         GLES20.glDisableVertexAttribArray(baryLoc)
     }
 
@@ -610,6 +624,9 @@ class CelestialRenderer(
         mesh.vertexBuffer.position(6)
         GLES20.glVertexAttribPointer(baryLoc, 3, GLES20.GL_FLOAT, false, CrystalMeshBuilder.STRIDE_BYTES, mesh.vertexBuffer)
 
+        mesh.vertexBuffer.position(9)
+        GLES20.glVertexAttribPointer(GLES20.glGetAttribLocation(crystalProg, "aGrowth"), 1,
+            GLES20.GL_FLOAT, false, CrystalMeshBuilder.STRIDE_BYTES, mesh.vertexBuffer)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.vertexCount)
     }
 
@@ -644,37 +661,19 @@ class CelestialRenderer(
         GLES20.glDisableVertexAttribArray(posLoc)
     }
 
+    private val lineData = FloatArray(64 * 7)
+
     private fun drawDynamicLines() {
         if (lineProg == 0) return
-        val lineData = FloatArray(64 * 7)
         var verts = 0
 
-        // Plasma lightning arcs linking cleaved floating shards
-        if (shardCount > 1) {
-            val sep = 0.72f + audioEnergy * 0.22f
-            for (s in 0 until shardCount) {
-                val next = (s + 1) % shardCount
-                val a1 = (s.toFloat() / shardCount) * (2f * PI.toFloat()) + simTimeSec * 0.45f
-                val a2 = (next.toFloat() / shardCount) * (2f * PI.toFloat()) + simTimeSec * 0.45f
-                val x1 = cos(a1) * sep
-                val y1 = sin(simTimeSec * 2.1f + s * 1.7f) * 0.18f + (s % 2 * 2 - 1) * 0.16f
-                val z1 = sin(a1) * sep * 0.65f
-                val x2 = cos(a2) * sep
-                val y2 = sin(simTimeSec * 2.1f + next * 1.7f) * 0.18f + (next % 2 * 2 - 1) * 0.16f
-                val z2 = sin(a2) * sep * 0.65f
-
-                // Jagged mid-point electric spark
-                val jitter = (0.08f + audioEnergy * 0.16f)
-                val mx = (x1 + x2) * 0.5f + sin(simTimeSec * 37f + s) * jitter
-                val my = (y1 + y2) * 0.5f + cos(simTimeSec * 41f + s * 2f) * jitter
-                val mz = (z1 + z2) * 0.5f
-                val alpha = 0.45f + audioEnergy * 0.52f
-
-                if (verts + 4 <= 64) {
-                    putLineVert(lineData, verts++, x1, y1, z1, primaryColor[0], primaryColor[1], primaryColor[2], alpha)
-                    putLineVert(lineData, verts++, mx, my, mz, 1f, 1f, 1f, alpha)
-                    putLineVert(lineData, verts++, mx, my, mz, 1f, 1f, 1f, alpha)
-                    putLineVert(lineData, verts++, x2, y2, z2, secondaryColor[0], secondaryColor[1], secondaryColor[2], alpha)
+        if (fragments.size > 1 && audioEnergy > 0.03f) {
+            for (i in 1 until fragments.size) {
+                for (j in i-1..i) {
+                    val shard = fragments[j]
+                    putLineVert(lineData, verts++, shard.centroid.x + shard.offsetX,
+                        -shard.centroid.y - shard.offsetY, 0.8f, primaryColor[0],
+                        primaryColor[1], primaryColor[2], audioEnergy.coerceAtMost(0.7f))
                 }
             }
         }
@@ -683,8 +682,8 @@ class CelestialRenderer(
         val cs = cleaveStart
         val ce = cleaveEnd
         if (cs != null && ce != null && verts + 2 <= 64) {
-            putLineVert(lineData, verts++, cs.x * 1.4f, -cs.y * 1.4f, 1.35f, 1f, 0.92f, 0.55f, 0.95f)
-            putLineVert(lineData, verts++, ce.x * 1.4f, -ce.y * 1.4f, 1.35f, 1f, 0.35f, 0.25f, 0.95f)
+            putLineVert(lineData, verts++, cs.x, -cs.y, 1.35f, 1f, 0.92f, 0.55f, 0.95f)
+            putLineVert(lineData, verts++, ce.x, -ce.y, 1.35f, 1f, 0.35f, 0.25f, 0.95f)
         }
 
         if (verts == 0) return
@@ -695,7 +694,7 @@ class CelestialRenderer(
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
         GLES20.glUseProgram(lineProg)
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(lineProg, "uMvpMatrix"), 1, false, vpMatrix, 0)
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(lineProg, "uMvpMatrix"), 1, false, touchProjection, 0)
         GLES20.glLineWidth(4.0f)
 
         val posLoc = GLES20.glGetAttribLocation(lineProg, "aPosition")
@@ -786,6 +785,8 @@ fun CelestialCrystalViewport(
     modeEnergies: List<Float>,
     tilt: TiltVector,
     annealFlash: Float,
+    breath: Float,
+    keepAwake: Boolean,
     snapshotRequestId: Long,
     onSnapshotCaptured: (Bitmap?) -> Unit,
     onStrike: (Vec2) -> Unit,
@@ -795,7 +796,7 @@ fun CelestialCrystalViewport(
     onCleaveStart: (Vec2) -> Unit,
     onCleaveMove: (Vec2) -> Unit,
     onCleaveEnd: () -> Unit,
-    onFpsUpdate: (Int) -> Unit,
+    onFpsUpdate: (Int) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -832,13 +833,15 @@ fun CelestialCrystalViewport(
 
     LaunchedEffect(snapshotRequestId) {
         if (snapshotRequestId > 0L) {
-            glView.requestSnapshot(onSnapshotCaptured)
+            glView.requestSnapshot { frame -> glView.post { onSnapshotCaptured(frame) } }
         }
     }
 
     AndroidView(
         factory = { glView },
         update = { view ->
+            view.keepScreenOn = keepAwake
+            view.renderer.breath = breath
             view.updateSceneState(
                 specimen = specimen,
                 shards = shards,
