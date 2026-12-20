@@ -3,130 +3,638 @@ package com.example.genesis
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
+import android.util.Log
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.runtime.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ui.theme.AmethystGlow
+import com.example.ui.theme.CopperGold
+import com.example.ui.theme.CormorantFontFamily
+import com.example.ui.theme.ObsidianVoid
+import com.example.ui.theme.QuartzIvory
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
-import kotlinx.coroutines.*
-import kotlin.math.*
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 
-fun Context.readImage(uri:Uri):Bitmap {
-    val opts=BitmapFactory.Options().apply { inJustDecodeBounds=true }
-    contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it,null,opts) }
-    require(opts.outWidth>0 && opts.outHeight>0)
-    while(max(opts.outWidth,opts.outHeight)/opts.inSampleSize.coerceAtLeast(1)>1550)
-        opts.inSampleSize=opts.inSampleSize.coerceAtLeast(1)*2
-    opts.inJustDecodeBounds=false
-    val bmp=contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it,null,opts)!! }
-    val orientation=runCatching { contentResolver.openInputStream(uri)!!.use {
-        ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION,1)
-    } }.getOrDefault(1)
-    val m=Matrix().apply {
-        postRotate(when(orientation){3,4->180f;5,6->90f;7,8->270f;else->0f})
-        if(orientation in listOf(2,4,5,7)) postScale(-1f,1f)
-    }
-    return Bitmap.createBitmap(bmp,0,0,bmp.width,bmp.height,m,true)
-}
+private const val HAND_TAG = "PhonolithHand"
 
-data class Palm(val points:List<Offset>,val genes:List<Int>)
-fun handModel(context:Context):HandLandmarker {
-    val base=BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build()
-    return HandLandmarker.createFromOptions(context, HandLandmarker.HandLandmarkerOptions.builder()
-        .setBaseOptions(base).setNumHands(2).setMinHandDetectionConfidence(0.65f).build())
-}
-
-fun HandLandmarker.analyze(image:Bitmap):Palm? {
-    val input=BitmapImageBuilder(image).build()
-    val result=try { detect(input) } finally { input.close() }
-    val marks=result.landmarks().singleOrNull() ?: return null
-    val w=image.width; val h=image.height
-    val p=marks.map { Offset(it.x()*w,it.y()*h) }
-    if(p.any { it.x !in 0f..w.toFloat() || it.y !in 0f..h.toFloat() }) return null
-    fun length(i:Int,j:Int)=(p[i]-p[j]).getDistance()
-    val width=length(5,17)
-    if(width<min(w,h)*0.14f || length(0,9)<width*0.52f) return null
-    val tips=listOf(4,8,12,16,20)
-    if(tips.drop(1).count { length(0,it)>length(0,it-2) }<3) return null
-    fun quant(f:Float)=(255*f).roundToInt().coerceIn(0,255)
-    val genes=tips.map { tip ->
-        quant((length(tip,tip-1)+length(tip-1,tip-2)+length(tip-2,tip-3))/(width*1.55f))
-    }.toMutableList()
-    genes+=quant(length(4,20)/(width*3f))
-
-    // Sample in the palm's own basis. Four bands measure the contrast of visible folds.
-    val across=p[17]-p[5]
-    val up=p[9]-p[0]
-    fun gray(pos:Offset):Int {
-        val c=image.getPixel(pos.x.toInt().coerceIn(0,w-1),pos.y.toInt().coerceIn(0,h-1))
-        return ((c shr 16 and 255)+2*(c shr 8 and 255)+(c and 255))/4
-    }
-    var sharp=0
-    repeat(4) { band ->
-        var folds=0
-        repeat(30) { x ->
-            repeat(10) { y ->
-                val pos=p[0]+up*(0.32f+band*0.13f+y*0.013f)+across*((x-15)*0.018f)
-                val center=gray(pos)
-                val delta=gray(pos+up*0.025f)+gray(pos-up*0.025f)-2*center
-                folds+=max(0,delta)
-                sharp+=abs(delta)
+/**
+ * Safely decodes any gallery/picker URI into a software ARGB_8888 Bitmap with correct EXIF rotation.
+ * Reads the source once so flaky content providers never fail on multi-pass streams.
+ */
+fun Context.readImage(uri: Uri): Bitmap {
+    val maxSide = 1400
+    val raw = if (Build.VERSION.SDK_INT >= 28) {
+        val source = ImageDecoder.createSource(contentResolver, uri)
+        ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.isMutableRequired = false
+            val longest = max(info.size.width, info.size.height)
+            if (longest > maxSide) {
+                val scale = maxSide.toFloat() / longest.toFloat()
+                decoder.setTargetSize(
+                    (info.size.width * scale).roundToInt().coerceAtLeast(1),
+                    (info.size.height * scale).roundToInt().coerceAtLeast(1)
+                )
             }
         }
-        genes+=quant(folds/6500f)
+    } else {
+        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: error("No se pudo leer la imagen seleccionada.")
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Formato de imagen no válido." }
+        var sample = 1
+        while (max(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+            ?: error("No se pudo decodificar la imagen.")
+        val orientation = runCatching {
+            ExifInterface(ByteArrayInputStream(bytes))
+                .getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+        val matrix = Matrix().apply {
+            when (orientation) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+                ExifInterface.ORIENTATION_TRANSPOSE -> { postRotate(90f); postScale(-1f, 1f) }
+                ExifInterface.ORIENTATION_TRANSVERSE -> { postRotate(270f); postScale(-1f, 1f) }
+            }
+        }
+        if (matrix.isIdentity) bmp else Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
     }
-    if(sharp<1700) return null
-    val mid=(p[0]+p[9])*0.5f
-    val span=p.maxOf { (it-mid).getDistance() }.coerceAtLeast(1f)
-    return Palm(p.map { (it-mid)/span },genes)
+    return if (raw.config == Bitmap.Config.ARGB_8888) raw else raw.copy(Bitmap.Config.ARGB_8888, false)
 }
 
-@Composable
-fun Scanner(front:Boolean, modifier:Modifier, onPalm:(Palm)->Unit, onFailure:()->Unit) {
-    val ctx=LocalContext.current
-    val owner=LocalLifecycleOwner.current
-    val preview=remember { PreviewView(ctx).apply { implementationMode=PreviewView.ImplementationMode.COMPATIBLE } }
-    AndroidView(factory={preview},modifier=modifier)
-    DisposableEffect(front,owner) {
-        val provider=ProcessCameraProvider.getInstance(ctx)
-        var active=true
-        val stream=Preview.Builder().build().apply { surfaceProvider=preview.surfaceProvider }
-        provider.addListener({
-            if(active) runCatching {
-                provider.get().bindToLifecycle(owner,if(front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA,stream)
-            }.onFailure { onFailure() }
-        },ContextCompat.getMainExecutor(ctx))
-        onDispose { active=false; if(provider.isDone) runCatching { provider.get().unbind(stream) } }
+/** Honest poetic-geometric descriptor derived purely from the 11 palm proportions and crease bands. */
+data class PalmReading(
+    val openness: Int,
+    val symmetry: Int,
+    val relief: Int,
+    val balance: Int,
+    val confidence: Int,
+    val summary: String
+)
+
+data class Palm(
+    val points: List<Offset>,
+    val genes: List<Int>,
+    val reading: PalmReading? = null
+)
+
+/** Real-time frame evaluation returned to the live scanner UI overlay. */
+data class PalmFrameStatus(
+    val previewPoints: List<Offset> = emptyList(), // normalized 0..1 view space
+    val cue: String = "Muestra tu palma",
+    val progress: Float = 0f,
+    val confidence: Int = 0
+)
+
+fun computePalmReading(genes: List<Int>, confidence: Int = 88): PalmReading {
+    val g = List(11) { idx -> genes.getOrElse(idx) { 128 }.coerceIn(0, 255) }
+    val openness = ((g[5] / 255f) * 100f).roundToInt().coerceIn(0, 100)
+    val fingerSpreadDiff = abs(g[1] - g[4]) + abs(g[2] - g[3])
+    val symmetry = (100f - (fingerSpreadDiff / 510f) * 72f).roundToInt().coerceIn(24, 99)
+    val relief = (((g[6] + g[7] + g[8] + g[9]) / (4f * 255f)) * 100f).roundToInt().coerceIn(0, 100)
+    val upper = (g[0] + g[1] + g[2] + g[3] + g[4]) / 5f
+    val lower = (g[6] + g[7] + g[8] + g[9]) / 4f
+    val balance = (100f - (abs(upper - lower) / 255f) * 65f).roundToInt().coerceIn(30, 99)
+    val summary = when {
+        openness >= 68 && relief >= 52 -> "Palma abierta y relieve vivo · facetas luminosas y armónicos largos."
+        symmetry >= 78 -> "Proporciones serenas · geometría equilibrada y resonancia estable."
+        relief >= 56 -> "Pliegues profundos · vetas densas y cálida riqueza interior."
+        else -> "Trazo sutil y contenido · timbre limpio y pureza mineral."
     }
-    LaunchedEffect(front) {
+    return PalmReading(
+        openness = openness,
+        symmetry = symmetry,
+        relief = relief,
+        balance = balance,
+        confidence = confidence.coerceIn(0, 100),
+        summary = summary
+    )
+}
+
+/**
+ * Compares two 11-gene palm signatures and returns an honest geometric affinity score (0–100%).
+ * Useful to verify that a fresh scan corresponds to the same crystal owner without storing photos.
+ */
+fun computeAffinity(genesA: List<Int>, genesB: List<Int>): Int {
+    if (genesA.isEmpty() || genesB.isEmpty()) return 0
+    val count = min(genesA.size, genesB.size)
+    var weightedDiff = 0f
+    var totalWeight = 0f
+    for (i in 0 until count) {
+        val weight = if (i <= 5) 1.5f else 0.7f
+        weightedDiff += abs(genesA[i] - genesB[i]) / 255f * weight
+        totalWeight += weight
+    }
+    val meanDiff = if (totalWeight > 0f) weightedDiff / totalWeight else 1f
+    return ((1f - meanDiff * 1.45f) * 100f).roundToInt().coerceIn(0, 100)
+}
+
+/**
+ * Collects multiple clean palm captures and fuses them using trimmed-median aggregation
+ * so micro-shadows or slight motion jitter cancel out cleanly.
+ */
+class PalmAccumulator(private val targetFrames: Int = 4) {
+    private val samples = mutableListOf<Palm>()
+    private var lastFramePoints: List<Offset>? = null
+
+    val count: Int get() = samples.size
+    val progress: Float get() = (samples.size.toFloat() / targetFrames.toFloat()).coerceIn(0f, 1f)
+
+    fun reset() {
+        samples.clear()
+        lastFramePoints = null
+    }
+
+    /** Adds a candidate palm frame; returns true if accepted as stable, false if rejected as jitter. */
+    fun add(palm: Palm): Boolean {
+        val prev = lastFramePoints
+        lastFramePoints = palm.points
+        if (prev != null && prev.size == palm.points.size) {
+            val maxShift = palm.points.indices.maxOf { (palm.points[it] - prev[it]).getDistance() }
+            if (maxShift > 0.28f) return false
+        }
+        samples.add(palm)
+        return true
+    }
+
+    fun isReady(): Boolean = samples.size >= targetFrames
+
+    fun fuse(): Palm? {
+        if (samples.isEmpty()) return null
+        val n = samples.size
+        val geneCount = samples.first().genes.size
+        val fusedGenes = List(geneCount) { idx ->
+            val sorted = samples.map { it.genes.getOrElse(idx) { 128 } }.sorted()
+            val trimmed = if (n >= 5) sorted.subList(1, n - 1) else sorted
+            trimmed[trimmed.size / 2]
+        }
+        val ptCount = samples.first().points.size
+        val fusedPoints = List(ptCount) { idx ->
+            val xs = samples.map { it.points[idx].x }.sorted()
+            val ys = samples.map { it.points[idx].y }.sorted()
+            Offset(xs[n / 2], ys[n / 2])
+        }
+        val avgSpread = (0 until min(6, geneCount)).map { idx ->
+            val vals = samples.map { it.genes.getOrElse(idx) { 128 } }
+            (vals.maxOrNull() ?: 0) - (vals.minOrNull() ?: 0)
+        }.average().toFloat()
+        val confidence = (100f - avgSpread * 1.15f).roundToInt().coerceIn(58, 99)
+        return Palm(fusedPoints, fusedGenes, computePalmReading(fusedGenes, confidence))
+    }
+}
+
+/**
+ * Creates MediaPipe HandLandmarker directly from the uncompressed asset,
+ * with an automatic copy-to-filesDir fallback if AssetManager ever refuses direct openFd.
+ */
+fun handModel(context: Context): HandLandmarker {
+    fun build(base: BaseOptions): HandLandmarker = HandLandmarker.createFromOptions(
+        context,
+        HandLandmarker.HandLandmarkerOptions.builder()
+            .setBaseOptions(base)
+            .setNumHands(1)
+            .setMinHandDetectionConfidence(0.45f)
+            .setMinHandPresenceConfidence(0.45f)
+            .setMinTrackingConfidence(0.45f)
+            .build()
+    )
+    return try {
+        build(BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build())
+    } catch (e: Throwable) {
+        Log.w(HAND_TAG, "Asset path load failed, trying cached file fallback: ${e.message}")
+        val cached = File(context.filesDir, "hand_landmarker.task")
+        if (!cached.exists() || cached.length() < 1_000_000L) {
+            context.assets.open("hand_landmarker.task").use { input ->
+                cached.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        build(BaseOptions.builder().setModelAssetPath(cached.absolutePath).build())
+    }
+}
+
+/**
+ * Evaluates framing, finger openness, and illumination-normalized creases directly on the palm region.
+ * Tolerates dark backgrounds, slight edge cropping, close-ups, and soft phone focus.
+ */
+fun HandLandmarker.analyzeWithReason(image: Bitmap): Pair<Palm?, String> {
+    val (palm, status) = analyzeDetailed(image)
+    return palm to status.cue
+}
+
+private fun HandLandmarker.analyzeDetailed(image: Bitmap): Pair<Palm?, PalmFrameStatus> {
+    val safeBitmap = if (image.config == Bitmap.Config.ARGB_8888) {
+        image
+    } else {
+        image.copy(Bitmap.Config.ARGB_8888, false)
+    }
+    val shouldRecycleSafe = safeBitmap !== image
+    val w = safeBitmap.width
+    val h = safeBitmap.height
+
+    val result = try {
+        val input = BitmapImageBuilder(safeBitmap).build()
         try {
-            val model=withContext(Dispatchers.Default) { handModel(ctx) }
-            try {
-                var last:Palm?=null
-                while(isActive) {
-                    delay(550)
-                    val bitmap=preview.bitmap ?: continue
-                    val palm=withContext(Dispatchers.Default){ model.analyze(bitmap) }
-                    val prev=last
-                    if(palm!=null && prev!=null && palm.points.indices.all { (palm.points[it]-prev.points[it]).getDistance()<0.16f }) {
-                        onPalm(palm)
-                        break
-                    }
-                    last=palm
+            detect(input)
+        } finally {
+            input.close()
+        }
+    } catch (e: Throwable) {
+        Log.e(HAND_TAG, "MediaPipe detect failed", e)
+        if (shouldRecycleSafe) safeBitmap.recycle()
+        return null to PalmFrameStatus(cue = "Error al leer la imagen")
+    }
+
+    try {
+        val marks = result.landmarks().firstOrNull()
+            ?: return null to PalmFrameStatus(cue = "No se detectó la mano · prueba con más luz")
+
+        val viewPts = marks.map { Offset(it.x().coerceIn(0f, 1f), it.y().coerceIn(0f, 1f)) }
+        val p = marks.map { Offset(it.x() * w, it.y() * h) }
+
+        fun length(i: Int, j: Int) = (p[i] - p[j]).getDistance()
+        val width = length(5, 17)
+        val minDim = min(w, h).toFloat().coerceAtLeast(1f)
+        if (width < minDim * 0.09f) return null to PalmFrameStatus(viewPts, "Acerca la mano")
+        if (width > minDim * 0.92f) return null to PalmFrameStatus(viewPts, "Aleja un poco la mano")
+        if (length(0, 9) < width * 0.42f) return null to PalmFrameStatus(viewPts, "Endereza la palma")
+
+        val tips = listOf(4, 8, 12, 16, 20)
+        if (tips.drop(1).count { length(0, it) > length(0, it - 2) } < 2) {
+            return null to PalmFrameStatus(viewPts, "Abre los dedos")
+        }
+
+        // Measure average brightness inside the palm itself (never fail on dark rooms/backgrounds)
+        fun gray(pos: Offset): Float {
+            val c = safeBitmap.getPixel(pos.x.toInt().coerceIn(0, w - 1), pos.y.toInt().coerceIn(0, h - 1))
+            return ((c shr 16 and 255) + 2 * (c shr 8 and 255) + (c and 255)) / 4f
+        }
+
+        val across = p[17] - p[5]
+        val up = p[9] - p[0]
+        var palmLumSum = 0f
+        var palmLumCount = 0
+        repeat(8) { x ->
+            repeat(8) { y ->
+                val pos = p[0] + up * (0.28f + y * 0.08f) + across * ((x - 4) * 0.10f)
+                palmLumSum += gray(pos)
+                palmLumCount++
+            }
+        }
+        val palmLum = if (palmLumCount > 0) palmLumSum / palmLumCount else 128f
+        if (palmLum < 18f) return null to PalmFrameStatus(viewPts, "Más luz sobre la palma")
+
+        fun quant(f: Float) = (255f * f).roundToInt().coerceIn(0, 255)
+        val genes = tips.map { tip ->
+            quant((length(tip, tip - 1) + length(tip - 1, tip - 2) + length(tip - 2, tip - 3)) / (width * 1.55f))
+        }.toMutableList()
+        genes += quant(length(4, 20) / (width * 3f))
+
+        // Illumination-normalized crease extraction in the palm's own coordinate basis
+        val localSamples = ArrayList<Float>(1200)
+        var sharp = 0f
+        repeat(4) { band ->
+            var bandFolds = 0f
+            var bandMean = 0f
+            var bandCount = 0
+            localSamples.clear()
+            repeat(30) { x ->
+                repeat(10) { y ->
+                    val pos = p[0] + up * (0.32f + band * 0.13f + y * 0.013f) + across * ((x - 15) * 0.018f)
+                    val center = gray(pos)
+                    val delta = gray(pos + up * 0.025f) + gray(pos - up * 0.025f) - 2f * center
+                    bandMean += center
+                    bandCount++
+                    localSamples.add(delta)
+                    sharp += abs(delta)
                 }
-            } finally { model.close() }
-        } catch(e:CancellationException) { throw e } catch(e:Exception) { onFailure() }
+            }
+            val normFactor = (bandMean / max(1, bandCount)).coerceAtLeast(32f) / 128f
+            for (d in localSamples) {
+                if (d > 0f) bandFolds += d / normFactor
+            }
+            genes += quant(bandFolds / 6500f)
+        }
+
+        val mid = (p[0] + p[9]) * 0.5f
+        val span = p.maxOf { (it - mid).getDistance() }.coerceAtLeast(1f)
+        val relPoints = p.map { (it - mid) / span }
+        val conf = (sharp / 38f).roundToInt().coerceIn(62, 96)
+        val reading = computePalmReading(genes, conf)
+        return Palm(relPoints, genes, reading) to PalmFrameStatus(viewPts, "Palma detectada", 0f, reading.confidence)
+    } finally {
+        if (shouldRecycleSafe) safeBitmap.recycle()
+    }
+}
+
+/** Public single-image analyzer kept backward-compatible for gallery imports. */
+fun HandLandmarker.analyze(image: Bitmap): Palm? = analyzeDetailed(image).first
+
+private fun ImageProxy.toRotatedBitmap(mirrorX: Boolean): Bitmap? = runCatching {
+    val raw = toBitmap()
+    val rot = imageInfo.rotationDegrees.toFloat()
+    if (rot == 0f && !mirrorX) {
+        return if (raw.config == Bitmap.Config.ARGB_8888) raw else raw.copy(Bitmap.Config.ARGB_8888, false).also { raw.recycle() }
+    }
+    val m = Matrix().apply {
+        postRotate(rot)
+        if (mirrorX) postScale(-1f, 1f)
+    }
+    val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+    if (rotated !== raw) raw.recycle()
+    if (rotated.config == Bitmap.Config.ARGB_8888) rotated else rotated.copy(Bitmap.Config.ARGB_8888, false).also { rotated.recycle() }
+}.onFailure {
+    Log.w(HAND_TAG, "ImageProxy bitmap conversion failed: ${it.message}")
+}.getOrNull()
+
+@Composable
+fun Scanner(
+    front: Boolean,
+    modifier: Modifier,
+    captureNowSignal: Int = 0,
+    onPalm: (Palm) -> Unit,
+    onFailure: () -> Unit,
+    onCue: (String) -> Unit = {}
+) {
+    val ctx = LocalContext.current
+    val owner = LocalLifecycleOwner.current
+    val preview = remember {
+        PreviewView(ctx).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+    }
+    var status by remember(front) { mutableStateOf(PalmFrameStatus(cue = "Preparando cámara…")) }
+    var progress by remember(front) { mutableFloatStateOf(0f) }
+    var confidence by remember(front) { mutableIntStateOf(0) }
+
+    val accumulator = remember(front) { PalmAccumulator(targetFrames = 4) }
+    val latestValidPalm = remember(front) { AtomicReference<Palm?>(null) }
+    val completedRef = remember(front) { AtomicReference(false) }
+    val executor = remember { Executors.newSingleThreadExecutor() }
+
+    LaunchedEffect(captureNowSignal) {
+        if (captureNowSignal > 0 && !completedRef.get()) {
+            val best = accumulator.fuse() ?: latestValidPalm.get()
+            if (best != null) {
+                completedRef.set(true)
+                onPalm(best)
+            } else {
+                status = status.copy(cue = "Aún no veo la palma · acércala")
+                onCue(status.cue)
+            }
+        }
+    }
+
+    DisposableEffect(front, owner) {
+        val providerFuture = ProcessCameraProvider.getInstance(ctx)
+        var active = true
+        var modelRef: HandLandmarker? = null
+
+        val stream = Preview.Builder().build().apply { surfaceProvider = preview.surfaceProvider }
+        val analysis = ImageAnalysis.Builder()
+            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+
+        // Load MediaPipe off the main thread so the UI never freezes or throws prematurely
+        executor.execute {
+            if (!active) return@execute
+            val loaded = runCatching { handModel(ctx) }
+                .onFailure { Log.e(HAND_TAG, "Failed to initialize HandLandmarker", it) }
+                .getOrNull()
+            if (loaded == null) {
+                ContextCompat.getMainExecutor(ctx).execute {
+                    if (active) onFailure()
+                }
+                return@execute
+            }
+            modelRef = loaded
+            ContextCompat.getMainExecutor(ctx).execute {
+                if (active && status.cue == "Preparando cámara…") {
+                    status = status.copy(cue = "Muestra tu palma")
+                }
+            }
+        }
+
+        analysis.setAnalyzer(executor) { proxy ->
+            if (!active || completedRef.get()) {
+                proxy.close()
+                return@setAnalyzer
+            }
+            val model = modelRef
+            if (model == null) {
+                proxy.close()
+                return@setAnalyzer
+            }
+            val bitmap = proxy.toRotatedBitmap(mirrorX = front)
+            proxy.close()
+            if (bitmap == null) return@setAnalyzer
+            try {
+                val (palm, frameStatus) = model.analyzeDetailed(bitmap)
+                val nextCue: String
+                if (palm != null) {
+                    latestValidPalm.set(palm)
+                    val accepted = accumulator.add(palm)
+                    nextCue = if (accepted) {
+                        "Quieto · ${accumulator.count}/4"
+                    } else {
+                        "Quieto un instante"
+                    }
+                    if (accumulator.isReady()) {
+                        val fused = accumulator.fuse()
+                        if (fused != null) {
+                            completedRef.set(true)
+                            ContextCompat.getMainExecutor(ctx).execute {
+                                if (active) onPalm(fused)
+                            }
+                            return@setAnalyzer
+                        }
+                    }
+                } else {
+                    nextCue = frameStatus.cue
+                }
+                val prog = accumulator.progress
+                val conf = palm?.reading?.confidence ?: frameStatus.confidence
+                ContextCompat.getMainExecutor(ctx).execute {
+                    if (active) {
+                        status = frameStatus.copy(cue = nextCue, progress = prog, confidence = conf)
+                        progress = prog
+                        confidence = conf
+                        onCue(nextCue)
+                    }
+                }
+            } catch (e: Throwable) {
+                Log.w(HAND_TAG, "Frame analysis error: ${e.message}")
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
+        providerFuture.addListener({
+            if (active) {
+                runCatching {
+                    val provider = providerFuture.get()
+                    provider.unbindAll()
+                    val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                    provider.bindToLifecycle(owner, selector, stream, analysis)
+                }.onFailure {
+                    Log.e(HAND_TAG, "Camera bind failed", it)
+                    onFailure()
+                }
+            }
+        }, ContextCompat.getMainExecutor(ctx))
+
+        onDispose {
+            active = false
+            analysis.clearAnalyzer()
+            if (providerFuture.isDone) {
+                runCatching { providerFuture.get().unbind(stream, analysis) }
+            }
+            executor.execute {
+                runCatching { modelRef?.close() }
+                modelRef = null
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { executor.shutdown() }
+    }
+
+    Box(modifier = modifier) {
+        AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
+
+        // Live 21-node celestial constellation overlay & golden progress halo
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val ringDiameter = size.minDimension * 0.68f
+            val ringTopLeft = Offset((size.width - ringDiameter) * 0.5f, (size.height - ringDiameter) * 0.5f)
+            drawArc(
+                color = CopperGold.copy(alpha = 0.22f),
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                topLeft = ringTopLeft,
+                size = Size(ringDiameter, ringDiameter),
+                style = Stroke(width = 2.dp.toPx())
+            )
+            if (progress > 0f) {
+                drawArc(
+                    color = CopperGold,
+                    startAngle = -90f,
+                    sweepAngle = 360f * progress,
+                    useCenter = false,
+                    topLeft = ringTopLeft,
+                    size = Size(ringDiameter, ringDiameter),
+                    style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+                )
+            }
+
+            val pts = status.previewPoints
+            if (pts.size == 21) {
+                fun at(i: Int) = Offset(pts[i].x * size.width, pts[i].y * size.height)
+                for (i in 1 until 21) {
+                    val parent = if (i % 4 == 1) 0 else i - 1
+                    drawLine(
+                        color = AmethystGlow.copy(alpha = 0.85f),
+                        start = at(parent),
+                        end = at(i),
+                        strokeWidth = 2.4.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+                for (i in pts.indices) {
+                    val c = if (i in listOf(4, 8, 12, 16, 20)) QuartzIvory else CopperGold
+                    drawCircle(
+                        color = c,
+                        radius = if (i in listOf(4, 8, 12, 16, 20)) 5.dp.toPx() else 3.5.dp.toPx(),
+                        center = at(i)
+                    )
+                }
+            }
+        }
+
+        // Subtle coaching pill at bottom of scanner viewport
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 14.dp)
+                .background(ObsidianVoid.copy(alpha = 0.78f), RoundedCornerShape(20.dp))
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = status.cue,
+                fontFamily = CormorantFontFamily,
+                fontStyle = FontStyle.Italic,
+                fontSize = 18.sp,
+                color = QuartzIvory
+            )
+            if (confidence > 0) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "Claridad $confidence%",
+                    fontSize = 11.sp,
+                    color = CopperGold
+                )
+            }
+        }
     }
 }

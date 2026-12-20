@@ -42,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,6 +92,12 @@ fun ForgeScreen(
             tempCelsius = state.forgeTempCelsius
         )
     } else 0f
+
+    val previewAlloy = remember(alpha?.id, beta?.id, state.forgePressureGpa, state.forgeTempCelsius) {
+        if (alpha != null && beta != null && alpha.id != beta.id) {
+            PhoneticCrystallizer.alloySpecimens(alpha, beta, state.forgePressureGpa, state.forgeTempCelsius)
+        } else null
+    }
 
     val isSuperheated = tilt.shakeMagnitude > 0.35f
 
@@ -208,6 +215,52 @@ fun ForgeScreen(
                                 ),
                                 modifier = Modifier.testTag("forge_temp_slider")
                             )
+                        }
+                    }
+                }
+
+                if (previewAlloy != null) {
+                    val alloyAccent = Color(previewAlloy.primaryAccentArgb)
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.78f),
+                        border = BorderStroke(1.dp, alloyAccent.copy(alpha = 0.50f)),
+                        modifier = Modifier.fillMaxWidth().testTag("forge_preview_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            MiniCrystalCanvas(
+                                specimen = previewAlloy,
+                                modifier = Modifier.size(64.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "ALEACIÓN RESULTANTE",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = alloyAccent
+                                )
+                                Text(
+                                    text = previewAlloy.mineralName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${previewAlloy.crystalSystem.displayName} · ${previewAlloy.mohsHardness} Mohs · ${previewAlloy.fundamentalHz.roundToInt()} Hz",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = previewAlloy.formula,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -406,9 +459,31 @@ private fun ForgeChamberHero(
                     }
                 }
 
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(stringResource(R.string.forge_consonance), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("${(consonance * 100f).roundToInt()}%", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val harmonicLabel = when {
+                        consonance >= 0.88f -> "Resonancia sublime"
+                        consonance >= 0.72f -> "Acorde estable"
+                        consonance >= 0.56f -> "Tensión mineral"
+                        else -> "Disonancia volcánica"
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(
+                            text = "${stringResource(R.string.forge_consonance)} · $harmonicLabel",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "${(consonance * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = heatColor
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { consonance.coerceIn(0f, 1f) },
+                        color = heatColor,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth().height(5.dp).clip(MaterialTheme.shapes.small)
+                    )
                 }
 
                 if (isForging) {

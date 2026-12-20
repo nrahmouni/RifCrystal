@@ -25,6 +25,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CameraAlt
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
@@ -44,6 +48,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.ui.components.AnvilNavIcon
 import com.example.ui.components.CrystallizeSheet
+import com.example.ui.components.LightCapsuleDialog
+import com.example.ui.components.MirrorArrivalOverlay
+import com.example.ui.components.MirrorPortraitDialog
 import com.example.ui.components.VaultBoxNavIcon
 import com.example.ui.screens.ForgeScreen
 import com.example.ui.screens.StudioScreen
@@ -155,7 +162,13 @@ fun PhonolithApp(
                         onCleaveEnd = viewModel::onCleaveDragEnd,
                         onAnneal = viewModel::annealShards,
                         onUndo = viewModel::undo,
+                        onToggleFps = viewModel::toggleFps,
+                        onFpsUpdate = viewModel::onFpsSample,
                         onOpenCrystallize = viewModel::openCrystallizeSheet,
+                        onOpenArrival = viewModel::reopenArrival,
+                        onOpenMirror = viewModel::openMirrorSheet,
+                        onOpenLightCapsule = viewModel::openLightCapsule,
+                        onToggleFavoriteLine = viewModel::toggleFavoriteLine,
                         modifier = Modifier.weight(1f)
                     )
 
@@ -183,8 +196,22 @@ fun PhonolithApp(
         }
 
         uiState.statusBanner?.let { message ->
-            Text(message, color = QuartzIvory, modifier = Modifier.align(Alignment.Center)
-                .background(ObsidianVoid).padding(14.dp))
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = ObsidianVoid.copy(alpha = 0.90f),
+                border = BorderStroke(1.dp, CopperGold.copy(alpha = 0.45f)),
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 86.dp, start = 24.dp, end = 24.dp)
+            ) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = QuartzIvory,
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                )
+            }
         }
 
         if (uiState.showCrystallizeSheet) {
@@ -194,6 +221,37 @@ fun PhonolithApp(
                 onDraftChange = viewModel::updateCrystallizeDraft,
                 onConfirm = viewModel::confirmCrystallize,
                 onDismiss = viewModel::closeCrystallizeSheet
+            )
+        }
+
+        if (uiState.showArrival) {
+            MirrorArrivalOverlay(
+                lastVisitEpochDay = uiState.lastVisitEpochDay,
+                activeEmotion = uiState.activeEmotion,
+                onSelectEmotion = viewModel::selectEmotion,
+                onDismiss = viewModel::dismissArrival
+            )
+        }
+
+        if (uiState.showLightCapsuleSheet) {
+            LightCapsuleDialog(
+                onSave = viewModel::saveLightCapsule,
+                onDismiss = viewModel::closeLightCapsule
+            )
+        }
+
+        if (uiState.showMirrorSheet) {
+            MirrorPortraitDialog(
+                profile = uiState.mirrorProfile,
+                entries = uiState.mirrorEntries,
+                favoriteLines = uiState.favoriteLines,
+                onlyLightMode = uiState.onlyLightMode,
+                showLightEcho = uiState.showLightEcho,
+                onToggleOnlyLight = viewModel::toggleOnlyLightMode,
+                onToggleLightEcho = viewModel::toggleLightEcho,
+                onOpenLightCapsule = viewModel::openLightCapsule,
+                onClearMirror = viewModel::clearMirror,
+                onDismiss = viewModel::closeMirrorSheet
             )
         }
     }
@@ -231,8 +289,20 @@ private fun EditorialBottomBar(
                 onClick = { onSelect(AppDestination.STUDIO) },
                 modifier = Modifier.weight(1f)
             )
-            EditorialNavItem(AppDestination.WORLDS,"Mundos",current==AppDestination.WORLDS,{onSelect(AppDestination.WORLDS)},Modifier.weight(1f))
-            EditorialNavItem(AppDestination.RITUALS,"Rituales",current==AppDestination.RITUALS,{onSelect(AppDestination.RITUALS)},Modifier.weight(1f))
+            EditorialNavItem(
+                destination = AppDestination.WORLDS,
+                label = stringResource(R.string.nav_worlds),
+                selected = current == AppDestination.WORLDS,
+                onClick = { onSelect(AppDestination.WORLDS) },
+                modifier = Modifier.weight(1f)
+            )
+            EditorialNavItem(
+                destination = AppDestination.RITUALS,
+                label = stringResource(R.string.nav_rituals),
+                selected = current == AppDestination.RITUALS,
+                onClick = { onSelect(AppDestination.RITUALS) },
+                modifier = Modifier.weight(1f)
+            )
             EditorialNavItem(
                 destination = AppDestination.FORGE,
                 label = stringResource(R.string.nav_forge),
@@ -262,6 +332,7 @@ private fun EditorialNavItem(
     val tint = if (selected) AmethystGlow else QuartzIvory.copy(alpha = 0.72f)
     Column(
         modifier = modifier
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp)
             .testTag("nav_${destination.name.lowercase()}"),

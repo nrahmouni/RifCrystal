@@ -3,6 +3,7 @@ package com.example.genesis
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.*
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -77,34 +78,93 @@ private fun scan(bitmap:Bitmap):String {
     var hour by remember { mutableStateOf("") }
     var city by remember { mutableStateOf<City?>(null) }
     var busy by remember { mutableStateOf(false) }
-    val permission=rememberLauncherForActivityResult(RequestPermission()){ if(it) page=1 else error="Puedes elegir una foto sin dar permiso a la cámara." }
-    fun runTask(action:suspend ()->Unit){
-        if(busy)return
-        busy=true; error=""
-        scope.launch {
-            try { action() } catch(e:Exception) {
-                if(e is CancellationException) throw e
-                error=when(page){2->"Revisa la fecha y la hora.";3->"Código incorrecto. Prueba otra vez.";else->"Usa una foto nítida con la palma abierta y los cinco dedos visibles."}
-            } finally {busy=false}
+    var captureSignal by remember { mutableIntStateOf(0) }
+    val permission = rememberLauncherForActivityResult(RequestPermission()) { granted ->
+        if (granted) {
+            error = ""
+            captureSignal = 0
+            page = 1
+        } else {
+            error = "Puedes elegir una foto sin dar permiso a la cámara."
         }
     }
-    val pick=rememberLauncherForActivityResult(GetContent()){ uri:Uri?-> if(uri!=null)runTask {
-        val img=withContext(Dispatchers.IO){ctx.readImage(uri)}
-        if(page==3) code=withContext(Dispatchers.Default){scan(img)}
-        else {
-            palm=withContext(Dispatchers.Default) { handModel(ctx).use { requireNotNull(it.analyze(img)) } }
-            page=2
+    fun runTask(action: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        error = ""
+        scope.launch {
+            try {
+                action()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                android.util.Log.e("PhonolithGenesis", "Action failed on page $page", e)
+                error = when (page) {
+                    2 -> "Revisa la fecha (DD/MM/AAAA) y la hora (HH:MM)."
+                    3 -> "Código QR o GN2 incorrecto. Prueba otra vez."
+                    else -> e.message?.takeIf { it.isNotBlank() && it.length < 110 }
+                        ?: "Usa una foto nítida con la palma abierta y los dedos visibles."
+                }
+            } finally {
+                busy = false
+            }
         }
-    }}
+    }
+    val pick = rememberLauncherForActivityResult(PickVisualMedia()) { uri: Uri? ->
+        if (uri != null) runTask {
+            val img = withContext(Dispatchers.IO) { ctx.readImage(uri) }
+            try {
+                if (page == 3) {
+                    code = withContext(Dispatchers.Default) { scan(img) }
+                } else {
+                    val (detected, reason) = withContext(Dispatchers.Default) {
+                        handModel(ctx).use { it.analyzeWithReason(img) }
+                    }
+                    if (detected != null) {
+                        palm = detected
+                        error = ""
+                        page = 2
+                    } else {
+                        error = reason
+                    }
+                }
+            } finally {
+                if (!img.isRecycled) img.recycle()
+            }
+        }
+    }
+    fun launchPhotoPicker() {
+        pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+    }
     val save=rememberLauncherForActivityResult(CreateDocument("image/png")){uri->
         if(uri!=null) runTask { withContext(Dispatchers.IO) {
             ctx.contentResolver.openOutputStream(uri)!!.use { qr(state.origin!!.code()).compress(Bitmap.CompressFormat.PNG,100,it) }
         } }
     }
-    BackHandler { if(page in 1..3) page=0 else close() }
-    Page(listOf("Tu universo interior","Abre la palma","Tu cielo natal","Recupera tu cristal",state.origin?.name.orEmpty())[page]) {
-        if(busy) LinearProgressIndicator()
-        if(error.isNotBlank()) Hint(error)
+    BackHandler { if (page in 1..3 || page == 5) page = if (page == 5) 4 else 0 else close() }
+    val pageTitles = listOf("Tu universo interior", "Abre la palma", "Tu cielo natal", "Recupera tu cristal", state.origin?.name.orEmpty(), "Comprobar afinidad")
+    var affinityScore by remember { mutableStateOf<Int?>(null) }
+    Page(pageTitles.getOrElse(page) { "" }) {
+        if (busy) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            Hint("Analizando tu mano…")
+        }
+        if (error.isNotBlank()) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = SlateElevated,
+                border = BorderStroke(1.dp, CopperGold.copy(alpha = 0.65f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = error,
+                    color = QuartzIvory,
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                )
+            }
+        }
         when(page) {
             0->{
                 var angle by remember { mutableFloatStateOf(0f) }
@@ -112,19 +172,44 @@ private fun scan(bitmap:Bitmap):String {
                 MiniCrystalCanvas(state.specimens.first(),Modifier.size(224.dp),angle)
                 Hint("De las líneas de tu mano y el cielo de tu nacimiento surge una joya que canta. Tócala, divídela o respira con ella.")
                 Hint("Lectura simbólica · La foto se procesa en el móvil y no se guarda.")
-                Button({permission.launch(android.Manifest.permission.CAMERA)},Modifier.fillMaxWidth()){Text("Crear con la cámara")}
-                OutlinedButton({pick.launch("image/*")},Modifier.fillMaxWidth()){Text("Elegir foto de mi mano")}
+                Button({permission.launch(android.Manifest.permission.CAMERA)},Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Crear con la cámara")}
+                OutlinedButton({launchPhotoPicker()},Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Elegir foto de mi mano")}
                 TextButton({page=3;error=""}){Text("Recuperar mi cristal")}
                 TextButton(close){Text("Explorar sin foto")}
             }
             1->{
-                Hint("Mantén la mano quieta y bien iluminada durante un instante.")
-                key(front){Scanner(front,Modifier.fillMaxWidth().height(360.dp),{palm=it;page=2;error=""},{page=0;error="Prueba con una foto de la galería."})}
-                TextButton({front=!front}){Text("Cambiar cámara")}
-                TextButton({page=0}){Text("Volver")}
+                Hint("Mantén la palma abierta frente a la luz o pulsa Capturar.")
+                key(front) {
+                    Scanner(
+                        front = front,
+                        modifier = Modifier.fillMaxWidth().height(360.dp),
+                        captureNowSignal = captureSignal,
+                        onPalm = {
+                            palm = it
+                            error = ""
+                            page = 2
+                        },
+                        onFailure = {
+                            page = 0
+                            error = "No se pudo abrir la cámara. Prueba con una foto de la galería."
+                        }
+                    )
+                }
+                Button(
+                    onClick = { captureSignal++ },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                ) {
+                    Text("Capturar ahora")
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    TextButton({ front = !front }) { Text("Cambiar cámara") }
+                    TextButton({ launchPhotoPicker() }) { Text("Elegir foto") }
+                }
+                TextButton({ page = 0; error = "" }) { Text("Volver") }
             }
             2->{
-                val points=palm!!.points
+                val currentPalm = palm ?: run { page = 0; return@Page }
+                val points = currentPalm.points
                 Canvas(Modifier.size(180.dp)){
                     fun point(i:Int)=center+points[i]*size.width*.46f
                     points.indices.forEach { i->
@@ -133,6 +218,22 @@ private fun scan(bitmap:Bitmap):String {
                     }
                 }
                 Hint("21 puntos · Tus dedos dan forma a cinco torres. Los pliegues dibujan las vetas.")
+                val reading = remember(palm) { palm?.reading ?: computePalmReading(palm!!.genes) }
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = SlateElevated,
+                    border = BorderStroke(1.dp, CopperGold.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(reading.summary, fontFamily = CormorantFontFamily, color = QuartzIvory, fontSize = 18.sp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Apertura ${reading.openness}%", fontSize = 11.sp, color = CopperGold)
+                            Text("Simetría ${reading.symmetry}%", fontSize = 11.sp, color = CopperGold)
+                            Text("Relieve ${reading.relief}%", fontSize = 11.sp, color = CopperGold)
+                        }
+                    }
+                }
                 OutlinedTextField(date,{date=it},label={Text("Nacimiento · DD/MM/AAAA")},singleLine=true)
                 OutlinedTextField(hour,{hour=it},label={Text("Hora · HH:MM (opcional)")},singleLine=true)
                 ChooseCity {city=it}
@@ -147,7 +248,7 @@ private fun scan(bitmap:Bitmap):String {
             3->{
                 Hint("Introduce el código privado GN2 o elige la imagen de tu QR.")
                 OutlinedTextField(code,{code=it.trim()},label={Text("Código de recuperación")})
-                TextButton({pick.launch("image/*")}){Text("Leer imagen QR")}
+                TextButton({ launchPhotoPicker() }) { Text("Leer imagen QR") }
                 Button({runTask{vm.install(Origin.read(code));close()}}){Text("Restaurar")}
             }
             4->{
@@ -159,52 +260,203 @@ private fun scan(bitmap:Bitmap):String {
                 Hint("Guarda el QR en privado. Quien tenga el código podrá reconstruir tu cristal y leer los datos natales. No incluye el resto de la bóveda.")
                 Image(remember(o){qr(o.code()).asImageBitmap()},"QR de recuperación",Modifier.size(195.dp))
                 Button({save.launch("Phonolith-privado.png")}){Text("Guardar QR privado")}
+                OutlinedButton({ affinityScore = null; page = 5 }, Modifier.fillMaxWidth()) {
+                    Text("Comprobar afinidad con mi palma")
+                }
+                affinityScore?.let { score ->
+                    Hint("Afinidad geométrica: $score%")
+                }
                 androidx.compose.foundation.text.selection.SelectionContainer { Text(o.code(),fontSize=12.sp) }
                 TextButton({page=0}){Text("Crear o recuperar otro · reemplaza el actual")}
                 TextButton(close){Text("Volver")}
+            }
+            5->{
+                val o = state.origin ?: return@Page
+                Hint("Escanea de nuevo tu palma para comprobar la afinidad geométrica con tu cristal.")
+                key(front) {
+                    Scanner(
+                        front = front,
+                        modifier = Modifier.fillMaxWidth().height(340.dp),
+                        onPalm = { scanned ->
+                            affinityScore = computeAffinity(o.genes, scanned.genes)
+                            page = 4
+                        },
+                        onFailure = {
+                            page = 4
+                            error = "No se pudo abrir la cámara para comprobar afinidad."
+                        }
+                    )
+                }
+                TextButton({ front = !front }) { Text("Cambiar cámara") }
+                TextButton({ page = 4 }) { Text("Cancelar") }
             }
         }
     }
 }
 
-@Composable fun Controls(state:PhonolithUiState,vm:PhonolithViewModel) {
-    val ctx=LocalContext.current
+@Composable fun Controls(state: PhonolithUiState, vm: PhonolithViewModel) {
+    val ctx = LocalContext.current
     val mix by Music.mix.collectAsState()
     val city by Music.city.collectAsState()
     val playing by Music.playing.collectAsState()
-    fun set(m:Mix){Music.mix.value=m}
+    val headphones by Music.headphones.collectAsState()
+    val beatHz by Music.activeBeatHz.collectAsState()
+    val dna = remember(state.activeSpecimenId, state.activeEmotion) { vm.buildStoneDna() }
+    fun set(m: Mix) { Music.mix.value = m }
     Page("El sonido de tu joya") {
-        Button({Music.toggle(ctx,state.activeSpecimen!!)}){Text(if(playing)"Pausar" else "Escuchar")}
-        Choice(listOf("Original","Viva"),if(mix.live)1 else 0){set(mix.copy(live=it==1))}
-        if(state.isCleaved) {
-            Hint("Toca una pieza para silenciar su voz")
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                state.shards.indices.forEach { i ->
-                    FilterChip(i !in mix.muted,{set(mix.copy(muted=if(i in mix.muted) mix.muted-i else mix.muted+i))},{Text("♪ ${i+1}")})
+        val currentPreset = remember(state.activePresetId) { SoundPresets.get(state.activePresetId) }
+        Button({ Music.toggle(ctx, state.activeSpecimen!!, dna) }) {
+            Text(if (playing) "Pausar" else "Escuchar")
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Música al abrir la app", color = QuartzIvory, fontSize = 15.sp)
+                Text("Arranca con el set de tu piedra activa", color = FeldsparSilver, fontSize = 11.sp)
+            }
+            Switch(checked = state.autoStartMusic, onCheckedChange = { vm.toggleAutoStartMusic() })
+        }
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = SlateElevated,
+            border = BorderStroke(1.dp, CopperGold.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = "Santuario #${currentPreset.id.toString().padStart(3, '0')} / 1000",
+                    color = CopperGold,
+                    fontSize = 12.sp,
+                    letterSpacing = 1.6.sp
+                )
+                Text(
+                    text = currentPreset.name,
+                    fontFamily = CormorantFontFamily,
+                    color = QuartzIvory,
+                    fontSize = 20.sp,
+                    textAlign = TextAlign.Center
+                )
+                Slider(
+                    value = currentPreset.id.toFloat(),
+                    onValueChange = { vm.selectSoundPreset(it.roundToInt()) },
+                    valueRange = 1f..SoundPresets.TOTAL_COUNT.toFloat()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { vm.randomizeSoundPreset() },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    ) {
+                        Text("Sorpréndeme")
+                    }
+                    TextButton(
+                        onClick = { vm.resetStoneSoundPreset() },
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                    ) {
+                        Text("Set de piedra")
+                    }
+                }
+                Hint("Atmósfera (${SoundPresets.atmospheres[currentPreset.atmosphereIdx].label})")
+                Choice(SoundPresets.atmospheres.map { it.label }, currentPreset.atmosphereIdx) { aIdx ->
+                    vm.selectSoundPreset(SoundPresets.idFrom(aIdx, currentPreset.scaleIdx, currentPreset.cadenceIdx))
+                }
+                Hint("Escala (${SoundPresets.scales[currentPreset.scaleIdx].label})")
+                Choice(SoundPresets.scales.map { it.label }, currentPreset.scaleIdx) { sIdx ->
+                    vm.selectSoundPreset(SoundPresets.idFrom(currentPreset.atmosphereIdx, sIdx, currentPreset.cadenceIdx))
+                }
+                Hint("Cadencia (${SoundPresets.cadences[currentPreset.cadenceIdx].label})")
+                Choice(SoundPresets.cadences.map { it.label }, currentPreset.cadenceIdx) { cIdx ->
+                    vm.selectSoundPreset(SoundPresets.idFrom(currentPreset.atmosphereIdx, currentPreset.scaleIdx, cIdx))
                 }
             }
         }
-        Hint("Espacio · usa auriculares")
-        Choice(Space.entries.map{it.title},mix.space.ordinal){set(mix.copy(space=Space.entries[it]))}
-        Hint("Volumen")
-        Slider(mix.volume,{set(mix.copy(volume=it))})
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = SlateElevated,
+            border = BorderStroke(1.dp, if (headphones) JadeTourmaline.copy(alpha = 0.5f) else CopperGold.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = if (headphones) "Auriculares detectados · Binaural estéreo" else "Altavoz · Pulso isocrónico suave",
+                    color = if (headphones) JadeTourmaline else CopperGold,
+                    fontSize = 13.sp
+                )
+                Text(
+                    text = "Curva ΔHz de esta piedra: ${"%.1f".format(currentPreset.binauralStartHz)} → ${"%.1f".format(currentPreset.binauralTargetHz)} Hz  (ahora ${"%.1f".format(beatHz)} Hz)",
+                    color = FeldsparSilver,
+                    fontSize = 11.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+        Hint("Tocar, frotar o dividir tu piedra modula suavemente el pulso y los armónicos.")
+        Choice(listOf("Original", "Viva"), if (mix.live) 1 else 0) { set(mix.copy(live = it == 1)) }
+        if (state.isCleaved) {
+            Hint("Toca una pieza para silenciar su voz")
+            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                state.shards.indices.forEach { i ->
+                    FilterChip(i !in mix.muted, { set(mix.copy(muted = if (i in mix.muted) mix.muted - i else mix.muted + i)) }, { Text("♪ ${i + 1}") })
+                }
+            }
+        }
+        Hint("Espacio acústico")
+        Choice(Space.entries.map { it.title }, mix.space.ordinal) { set(mix.copy(space = Space.entries[it])) }
+        Hint("Mezcla · Música (${(mix.musicLevel * 100).roundToInt()}%)")
+        Slider(mix.musicLevel, { set(mix.copy(musicLevel = it)) })
+        Hint("Mezcla · Binaural / Isocrónico (${(mix.binauralLevel * 100).roundToInt()}%)")
+        Slider(mix.binauralLevel, { set(mix.copy(binauralLevel = it)) })
+        Hint("Mezcla · Naturaleza orgánica (${(mix.natureLevel * 100).roundToInt()}%)")
+        Slider(mix.natureLevel, { set(mix.copy(natureLevel = it)) })
+        Hint("Volumen maestro")
+        Slider(mix.volume, { set(mix.copy(volume = it)) })
         Hint("Movimiento espacial")
-        Slider(mix.motion,{set(mix.copy(motion=it))})
-        Hint("Temporizador · minutos desde la próxima reproducción")
-        Minutes(mix.minutes){set(mix.copy(minutes=it))}
+        Slider(mix.motion, { set(mix.copy(motion = it)) })
+        Hint("Temporizador · fundido suave de 30 s al final")
+        Minutes(mix.minutes) { set(mix.copy(minutes = it)) }
         Hint("Afinación")
-        Choice(listOf("440 Hz","432 Hz"),if(mix.tuning==440)0 else 1){set(mix.copy(tuning=if(it==0)440 else 432))}
-        val tones=listOf(0,396,528,639,852)
+        val tuningIdx = when {
+            mix.justIntonation -> 2
+            mix.tuning == 432 -> 1
+            else -> 0
+        }
+        Choice(listOf("440 Hz", "432 Hz", "Justa"), tuningIdx) { idx ->
+            when (idx) {
+                0 -> set(mix.copy(tuning = 440, justIntonation = false))
+                1 -> set(mix.copy(tuning = 432, justIntonation = false))
+                else -> set(mix.copy(tuning = 432, justIntonation = true))
+            }
+        }
+        val tones = listOf(0, 396, 528, 639, 852)
         Hint("Tono continuo opcional · Hz")
-        Choice(listOf("Sin tono","396","528","639","852"),tones.indexOf(mix.tone)){set(mix.copy(tone=tones[it]))}
-        if(mix.tone>0){ Hint("Diferencia entre oídos · ${mix.beat} Hz");Slider(mix.beat.toFloat(),{set(mix.copy(beat=it.roundToInt()))},valueRange=0f..12f,steps=11) }
-        Hint("Clima de ${city.ifEmpty{"tu elección"}} · Open-Meteo recibe las coordenadas de la ciudad, sin GPS.")
-        ChooseCity { if(it!=null)Music.choose(ctx,it) }
-        if(city.isNotBlank()) TextButton({Music.choose(ctx,null)}){Text("Quitar ciudad")}
-        var reduced by remember{mutableStateOf(state.scene.reduced)}
-        Row(verticalAlignment=Alignment.CenterVertically){Text("Reducir movimiento   ");Switch(reduced,{reduced=it;vm.reduced(it)})}
+        Choice(listOf("Sin tono", "396", "528", "639", "852"), tones.indexOf(mix.tone)) { set(mix.copy(tone = tones[it])) }
+        if (mix.tone > 0) {
+            Hint("Diferencia entre oídos · ${mix.beat} Hz")
+            Slider(mix.beat.toFloat(), { set(mix.copy(beat = it.roundToInt())) }, valueRange = 0f..12f, steps = 11)
+        }
+        OutlinedButton(
+            onClick = { vm.exportBinauralSession(ctx, if (mix.minutes in 1..15) mix.minutes else 3) },
+            enabled = !state.exportingSession,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        ) {
+            Text(if (state.exportingSession) "Guardando sesión WAV…" else "Guardar sesión WAV privada")
+        }
+        Hint("Clima de ${city.ifEmpty { "tu elección" }} · Open-Meteo recibe las coordenadas de la ciudad, sin GPS.")
+        ChooseCity { if (it != null) Music.choose(ctx, it) }
+        if (city.isNotBlank()) TextButton({ Music.choose(ctx, null) }) { Text("Quitar ciudad") }
+        var reduced by remember { mutableStateOf(state.scene.reduced) }
+        Row(verticalAlignment = Alignment.CenterVertically) { Text("Reducir movimiento   "); Switch(reduced, { reduced = it; vm.reduced(it) }) }
         Hint("GeoNames · Open-Meteo · MIT KEMAR, Gardner y Martin · Astronomy Engine")
-        TextButton({Music.stop()}){Text("Detener música")}
+        TextButton({ Music.stop() }) { Text("Detener música") }
     }
 }
 @Composable fun Choice(names:List<String>,selected:Int,action:(Int)->Unit) {

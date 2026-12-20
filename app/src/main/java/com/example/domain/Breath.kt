@@ -13,7 +13,9 @@ enum class Rite(val label:String,val hint:String,val world:ChamberBackdrop) {
     GOLD("Kintsugi celestial","Desliza las piezas hacia el centro para unirlas.",ChamberBackdrop.AUREA),
     STARS("Constelación del silencio","Toca las estrellas para tejer un acorde.",ChamberBackdrop.NATIVUS),
     RAIN("Lluvia de amatista","Escucha las gotas que encienden tu cristal.",ChamberBackdrop.AQUALIS),
-    NIGHT("Santuario del sueño","Deja que la escena se oscurezca con la música.",ChamberBackdrop.LUNAR_BASALT)
+    NIGHT("Santuario del sueño","Deja que la escena se oscurezca con la música.",ChamberBackdrop.LUNAR_BASALT),
+    ANCHOR("Anclaje 5·4·3·2·1","Cinco puntos de luz al compás del aire.",ChamberBackdrop.ABYSSAL_VOID),
+    LANTERN("Farol de calma","Una sola luz tibia en la quietud.",ChamberBackdrop.LUNAR_BASALT)
 }
 
 data class Breath(val elapsedMs: Long,val duration:Long=DURATION,val rise:Int=4000,val fall:Int=6000) {

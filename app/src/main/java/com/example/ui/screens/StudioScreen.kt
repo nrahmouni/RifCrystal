@@ -120,7 +120,13 @@ fun StudioScreen(
     onCleaveEnd: () -> Unit,
     onAnneal: () -> Unit,
     onUndo: () -> Unit,
+    onToggleFps: () -> Unit,
+    onFpsUpdate: (Int) -> Unit,
     onOpenCrystallize: () -> Unit,
+    onOpenArrival: () -> Unit = {},
+    onOpenMirror: () -> Unit = {},
+    onOpenLightCapsule: () -> Unit = {},
+    onToggleFavoriteLine: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val specimen = state.activeSpecimen ?: return
@@ -200,15 +206,40 @@ fun StudioScreen(
                             modifier = Modifier.size(21.dp))
                     }
                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        DropdownMenuItem(text={Text("Mi cristal · QR")},onClick={expanded=false;onPanel(1)})
+                        DropdownMenuItem(text = { Text("Mi cristal · QR") }, onClick = { expanded = false; onPanel(1) })
+                        DropdownMenuItem(
+                            text = { Text("Espejo vivo", color = CopperGold) },
+                            onClick = { expanded = false; onOpenMirror() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Conservar luz") },
+                            onClick = { expanded = false; onOpenLightCapsule() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("¿Cómo suena hoy tu luz?") },
+                            onClick = { expanded = false; onOpenArrival() }
+                        )
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_snapshot), color = CopperGold) },
                             onClick = { expanded = false; onCapture() }
                         )
+                        DropdownMenuItem(
+                            text = { Text("${stringResource(R.string.action_fps_toggle)}: ${if (state.showFps) "Sí" else "No"}") },
+                            onClick = { expanded = false; onToggleFps() }
+                        )
                         androidx.compose.material3.HorizontalDivider()
                         ChamberBackdrop.entries.forEach { sky ->
+                            val selected = state.backdrop == sky
                             DropdownMenuItem(
-                                text = { Text(sky.label, color = if (state.backdrop == sky) accent else QuartzIvory) },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (selected) accent else CopperGold.copy(alpha = 0.35f))
+                                    )
+                                },
+                                text = { Text(sky.label, color = if (selected) accent else QuartzIvory) },
                                 onClick = { onBackdrop(sky); expanded = false }
                             )
                         }
@@ -272,13 +303,49 @@ fun StudioScreen(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(8.dp))
-            Box(
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
-                    .width(34.dp)
-                    .height(2.dp)
-                    .background(accent.copy(alpha = 0.9f), CircleShape)
-            )
+                    .clip(CircleShape)
+                    .clickable(onClick = onOpenArrival)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                    .testTag("studio_mood_pill")
+            ) {
+                val emo = state.activeEmotion
+                Box(
+                    modifier = Modifier
+                        .width(if (emo != null) 8.dp else 34.dp)
+                        .height(if (emo != null) 8.dp else 2.dp)
+                        .background(if (emo != null) Color(emo.tintArgb) else accent.copy(alpha = 0.9f), CircleShape)
+                )
+                if (emo != null) {
+                    Text(
+                        text = emo.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = QuartzIvory.copy(alpha = 0.78f),
+                        letterSpacing = 1.2.sp
+                    )
+                }
+            }
+            val verse = state.activeLine
+            if (!state.onlyLightMode && verse != null && breath == null) {
+                val saved = verse.text in state.favoriteLines
+                Text(
+                    text = verse.text,
+                    fontFamily = CormorantFontFamily,
+                    fontStyle = FontStyle.Italic,
+                    fontSize = 15.sp,
+                    color = if (saved) CopperGold else QuartzIvory.copy(alpha = 0.68f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(horizontal = 12.dp, vertical = 2.dp)
+                        .clickable { onToggleFavoriteLine(verse.text) }
+                )
+            }
 
             // 3. Unobstructed Photorealistic Crystal Cluster Stage
             Box(
@@ -302,6 +369,14 @@ fun StudioScreen(
                     modeEnergies = state.modeEnergies,
                     tilt = tilt,
                     annealFlash = state.annealFlash,
+                    heatGlow = (state.rmsEnergy * 0.65f + state.annealFlash * 0.55f).coerceIn(0f, 1.2f),
+                    kintsugiLevel = state.mirrorProfile.kintsugiLevel,
+                    clarityLevel = state.mirrorProfile.clarityLevel,
+                    dispersionFactor = state.activeEmotion?.dispersionFactor ?: 1f,
+                    elevationOffset = state.activeEmotion?.elevationOffset ?: 0f,
+                    orbitSpeedMultiplier = state.activeEmotion?.orbitSpeedMultiplier ?: 1f,
+                    sevenDayColors = if (state.mirrorProfile.totalDays > 0) state.mirrorProfile.lastSevenColors else emptyList(),
+                    onFpsUpdate = onFpsUpdate,
                     onStrike = onStrike,
                     onDoubleTapDetonate = onDoubleTapDetonate,
                     onBowMove = onBowMove,
@@ -310,6 +385,25 @@ fun StudioScreen(
                     onCleaveMove = onCleaveMove,
                     onCleaveEnd = onCleaveEnd
                 )
+
+                if (state.showFps && breath == null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = ObsidianVoid.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, HairlineOutline),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 4.dp)
+                            .testTag("fps_badge")
+                    ) {
+                        Text(
+                            text = "${state.currentFps} FPS",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent.copy(alpha = 0.9f),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
 
                 if(breath!=null) com.example.genesis.Ritual(breath,state.rite,state.thought,onRitualNote)
                 if (breath == null && !state.isCleaved) androidx.compose.material3.TextButton(
@@ -395,6 +489,26 @@ fun StudioScreen(
                 }
                 Spacer(Modifier.height(24.dp))
             } else {
+                // Contextual subtle gesture hint
+                val hintRes = when {
+                    state.isCleaved -> R.string.hint_cleaved_ready
+                    state.activeTool == StudioTool.BOW -> R.string.hint_bow
+                    state.activeTool == StudioTool.CLEAVE -> R.string.hint_cleave
+                    state.activeTool == StudioTool.ORBIT -> R.string.hint_orbit
+                    else -> R.string.hint_strike
+                }
+                Text(
+                    text = stringResource(hintRes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = QuartzIvory.copy(alpha = 0.56f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 6.dp)
+                )
+
                 // 4. Sleek Telemetry Pill Card (Fundamental / Dureza / Sistema)
                 TelemetryPillCard(
                     specimen = specimen,

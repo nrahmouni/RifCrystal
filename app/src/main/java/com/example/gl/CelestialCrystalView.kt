@@ -84,7 +84,13 @@ class CelestialCrystalView(
         modeEnergies: List<Float>,
         tilt: TiltVector,
         annealFlash: Float,
-        heatGlow: Float = 0f
+        heatGlow: Float = 0f,
+        kintsugiLevel: Float = 0f,
+        clarityLevel: Float = 0.5f,
+        dispersionFactor: Float = 1f,
+        elevationOffset: Float = 0f,
+        orbitSpeedMultiplier: Float = 1f,
+        sevenDayColors: List<Long> = emptyList()
     ) {
         activeTool = tool
         if (palette?.first != specimen.primaryAccentArgb || palette?.second != specimen.secondaryAccentArgb) {
@@ -102,7 +108,13 @@ class CelestialCrystalView(
             annealFlash = annealFlash,
             heatGlow = heatGlow,
             primary = primaryColorRgb,
-            secondary = secondaryColorRgb
+            secondary = secondaryColorRgb,
+            kintsugiLevel = kintsugiLevel,
+            clarityLevel = clarityLevel,
+            dispersionFactor = dispersionFactor,
+            elevationOffset = elevationOffset,
+            orbitSpeedMultiplier = orbitSpeedMultiplier,
+            sevenDayColors = sevenDayColors
         )
     }
 
@@ -267,6 +279,21 @@ class CelestialRenderer(
     private var particleProg = 0
     private var lineProg = 0
 
+    // Cached GLSL attribute/uniform locations (avoids per-frame JNI string lookups)
+    private var nPos = -1; private var nTime = -1; private var nRes = -1; private var nTilt = -1
+    private var nPrimary = -1; private var nSecondary = -1; private var nEnergy = -1
+    private var nBackdrop = -1; private var nFlash = -1
+
+    private var cPos = -1; private var cNorm = -1; private var cBary = -1; private var cGrowth = -1
+    private var cCam = -1; private var cLight = -1; private var cPrimary = -1; private var cSecondary = -1
+    private var cTime = -1; private var cEnergy = -1; private var cMohs = -1; private var cOpacity = -1
+    private var cTomo = -1; private var cHeat = -1; private var cChladniM = -1; private var cChladniN = -1
+    private var cBirth = -1; private var cPalm = -1; private var cModel = -1; private var cMvp = -1
+    private var cKintsugi = -1; private var cClarity = -1; private var cDispersion = -1; private var cElevation = -1
+
+    private var pPos = -1; private var pCol = -1; private var pSize = -1; private var pMvp = -1; private var pRatio = -1
+    private var lPos = -1; private var lCol = -1; private var lMvp = -1
+
     private lateinit var quadBuffer: FloatBuffer
     private lateinit var ringBuffer: FloatBuffer
     private var ringVertexCount = 0
@@ -309,8 +336,21 @@ class CelestialRenderer(
     @Volatile private var mohsHardness = 7f
     @Volatile private var chladniM = 2f
     @Volatile private var chladniN = 3f
+    @Volatile private var targetKintsugi = 0f
+    @Volatile private var targetClarity = 0.5f
+    @Volatile private var targetDispersion = 1f
+    @Volatile private var targetElevation = 0f
+    @Volatile private var targetOrbitSpeed = 1f
+    @Volatile private var sevenDayAuraColors: List<Long> = emptyList()
+    private var smoothKintsugi = 0f
+    private var smoothClarity = 0.5f
+    private var smoothDispersion = 1f
+    private var smoothElevation = 0f
+    private var smoothOrbitSpeed = 1f
     private val primaryColor = floatArrayOf(0.17f, 0.90f, 0.77f)
     private val secondaryColor = floatArrayOf(0.96f, 0.69f, 0.25f)
+    private val targetPrimaryColor = floatArrayOf(0.17f, 0.90f, 0.77f)
+    private val targetSecondaryColor = floatArrayOf(0.96f, 0.69f, 0.25f)
 
     // Queued GPU bursts & events
     private data class BurstCmd(
@@ -348,7 +388,13 @@ class CelestialRenderer(
         annealFlash: Float,
         heatGlow: Float,
         primary: FloatArray,
-        secondary: FloatArray
+        secondary: FloatArray,
+        kintsugiLevel: Float = 0f,
+        clarityLevel: Float = 0.5f,
+        dispersionFactor: Float = 1f,
+        elevationOffset: Float = 0f,
+        orbitSpeedMultiplier: Float = 1f,
+        sevenDayColors: List<Long> = emptyList()
     ) {
         pendingSpecimen = specimen
         pendingShards = shards
@@ -364,8 +410,14 @@ class CelestialRenderer(
         val mode = specimen.acousticModes.firstOrNull()
         this.chladniM = (mode?.chladniM ?: 2).toFloat()
         this.chladniN = (mode?.chladniN ?: 3).toFloat()
-        primaryColor[0] = primary[0]; primaryColor[1] = primary[1]; primaryColor[2] = primary[2]
-        secondaryColor[0] = secondary[0]; secondaryColor[1] = secondary[1]; secondaryColor[2] = secondary[2]
+        targetPrimaryColor[0] = primary[0]; targetPrimaryColor[1] = primary[1]; targetPrimaryColor[2] = primary[2]
+        targetSecondaryColor[0] = secondary[0]; targetSecondaryColor[1] = secondary[1]; targetSecondaryColor[2] = secondary[2]
+        targetKintsugi = kintsugiLevel.coerceIn(0f, 1f)
+        targetClarity = clarityLevel.coerceIn(0f, 1f)
+        targetDispersion = dispersionFactor.coerceIn(0.35f, 1.85f)
+        targetElevation = elevationOffset.coerceIn(-0.18f, 0.18f)
+        targetOrbitSpeed = orbitSpeedMultiplier.coerceIn(0.15f, 1.8f)
+        sevenDayAuraColors = sevenDayColors
     }
 
     fun addOrbitImpulse(dx: Float, dy: Float) {
@@ -424,6 +476,56 @@ class CelestialRenderer(
         crystalProg = CelestialShaders.buildProgram(CelestialShaders.CRYSTAL_VERT, CelestialShaders.CRYSTAL_FRAG)
         particleProg = CelestialShaders.buildProgram(CelestialShaders.PARTICLE_VERT, CelestialShaders.PARTICLE_FRAG)
         lineProg = CelestialShaders.buildProgram(CelestialShaders.LINE_VERT, CelestialShaders.LINE_FRAG)
+
+        if (nebulaProg != 0) {
+            nPos = GLES20.glGetAttribLocation(nebulaProg, "aPosition")
+            nTime = GLES20.glGetUniformLocation(nebulaProg, "uTime")
+            nRes = GLES20.glGetUniformLocation(nebulaProg, "uResolution")
+            nTilt = GLES20.glGetUniformLocation(nebulaProg, "uTilt")
+            nPrimary = GLES20.glGetUniformLocation(nebulaProg, "uPrimaryColor")
+            nSecondary = GLES20.glGetUniformLocation(nebulaProg, "uSecondaryColor")
+            nEnergy = GLES20.glGetUniformLocation(nebulaProg, "uEnergy")
+            nBackdrop = GLES20.glGetUniformLocation(nebulaProg, "uBackdropMode")
+            nFlash = GLES20.glGetUniformLocation(nebulaProg, "uFlash")
+        }
+        if (crystalProg != 0) {
+            cPos = GLES20.glGetAttribLocation(crystalProg, "aPosition")
+            cNorm = GLES20.glGetAttribLocation(crystalProg, "aNormal")
+            cBary = GLES20.glGetAttribLocation(crystalProg, "aBarycentric")
+            cGrowth = GLES20.glGetAttribLocation(crystalProg, "aGrowth")
+            cCam = GLES20.glGetUniformLocation(crystalProg, "uCameraPos")
+            cLight = GLES20.glGetUniformLocation(crystalProg, "uLightDir")
+            cPrimary = GLES20.glGetUniformLocation(crystalProg, "uPrimaryColor")
+            cSecondary = GLES20.glGetUniformLocation(crystalProg, "uSecondaryColor")
+            cTime = GLES20.glGetUniformLocation(crystalProg, "uTime")
+            cEnergy = GLES20.glGetUniformLocation(crystalProg, "uEnergy")
+            cMohs = GLES20.glGetUniformLocation(crystalProg, "uMohs")
+            cOpacity = GLES20.glGetUniformLocation(crystalProg, "uOpacity")
+            cTomo = GLES20.glGetUniformLocation(crystalProg, "uTomography")
+            cHeat = GLES20.glGetUniformLocation(crystalProg, "uHeatGlow")
+            cChladniM = GLES20.glGetUniformLocation(crystalProg, "uChladniM")
+            cChladniN = GLES20.glGetUniformLocation(crystalProg, "uChladniN")
+            cBirth = GLES20.glGetUniformLocation(crystalProg, "uBirth")
+            cPalm = GLES20.glGetUniformLocation(crystalProg, "uPalm")
+            cModel = GLES20.glGetUniformLocation(crystalProg, "uModelMatrix")
+            cMvp = GLES20.glGetUniformLocation(crystalProg, "uMvpMatrix")
+            cKintsugi = GLES20.glGetUniformLocation(crystalProg, "uKintsugi")
+            cClarity = GLES20.glGetUniformLocation(crystalProg, "uClarity")
+            cDispersion = GLES20.glGetUniformLocation(crystalProg, "uDispersion")
+            cElevation = GLES20.glGetUniformLocation(crystalProg, "uElevation")
+        }
+        if (particleProg != 0) {
+            pPos = GLES20.glGetAttribLocation(particleProg, "aPosition")
+            pCol = GLES20.glGetAttribLocation(particleProg, "aColor")
+            pSize = GLES20.glGetAttribLocation(particleProg, "aSize")
+            pMvp = GLES20.glGetUniformLocation(particleProg, "uMvpMatrix")
+            pRatio = GLES20.glGetUniformLocation(particleProg, "uPixelRatio")
+        }
+        if (lineProg != 0) {
+            lPos = GLES20.glGetAttribLocation(lineProg, "aPosition")
+            lCol = GLES20.glGetAttribLocation(lineProg, "aColor")
+            lMvp = GLES20.glGetUniformLocation(lineProg, "uMvpMatrix")
+        }
 
         val quad = floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)
         quadBuffer = ByteBuffer.allocateDirect(quad.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(quad)
@@ -505,10 +607,22 @@ class CelestialRenderer(
             cmd = burstQueue.poll()
         }
 
-        // Orbit physics with gentle auto-drift
+        // Smooth ~2.5s interpolation for living mirror colors and emotional physics
+        val lerpAlpha = (dt * 1.4f).coerceIn(0.01f, 0.16f)
+        for (i in 0..2) {
+            primaryColor[i] += (targetPrimaryColor[i] - primaryColor[i]) * lerpAlpha
+            secondaryColor[i] += (targetSecondaryColor[i] - secondaryColor[i]) * lerpAlpha
+        }
+        smoothKintsugi += (targetKintsugi - smoothKintsugi) * lerpAlpha
+        smoothClarity += (targetClarity - smoothClarity) * lerpAlpha
+        smoothDispersion += (targetDispersion - smoothDispersion) * lerpAlpha
+        smoothElevation += (targetElevation - smoothElevation) * lerpAlpha
+        smoothOrbitSpeed += (targetOrbitSpeed - smoothOrbitSpeed) * lerpAlpha
+
+        // Orbit physics with gentle auto-drift tuned to emotional state
         if (cleaveStart == null && fragments.size <= 1 && !scene.reduced) yaw += yawVel * dt
         pitch = (pitch + pitchVel * dt).coerceIn(-45f, 45f)
-        yawVel = yawVel * 0.94f + 4f * 0.06f
+        yawVel = yawVel * 0.94f + (4f * smoothOrbitSpeed) * 0.06f
         pitchVel *= 0.90f
         flashEnergy = if (flashEnergy > 0.01f) flashEnergy * 0.89f else 0f
 
@@ -546,30 +660,29 @@ class CelestialRenderer(
     }
 
     private fun drawNebulaBackground() {
-        if (nebulaProg == 0) return
+        if (nebulaProg == 0 || nPos < 0) return
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
         GLES20.glDisable(GLES20.GL_BLEND)
         GLES20.glUseProgram(nebulaProg)
 
-        val posLoc = GLES20.glGetAttribLocation(nebulaProg, "aPosition")
-        GLES20.glEnableVertexAttribArray(posLoc)
-        GLES20.glVertexAttribPointer(posLoc, 2, GLES20.GL_FLOAT, false, 0, quadBuffer)
+        GLES20.glEnableVertexAttribArray(nPos)
+        GLES20.glVertexAttribPointer(nPos, 2, GLES20.GL_FLOAT, false, 0, quadBuffer)
 
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(nebulaProg, "uTime"), simTimeSec)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(nebulaProg, "uResolution"), surfaceWidth.toFloat(), surfaceHeight.toFloat())
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(nebulaProg, "uTilt"), tiltX, tiltY)
-        GLES20.glUniform3fv(GLES20.glGetUniformLocation(nebulaProg, "uPrimaryColor"), 1, primaryColor, 0)
-        GLES20.glUniform3fv(GLES20.glGetUniformLocation(nebulaProg, "uSecondaryColor"), 1, secondaryColor, 0)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(nebulaProg, "uEnergy"), audioEnergy + breath * 0.3f)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(nebulaProg, "uBackdropMode"), backdropMode)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(nebulaProg, "uFlash"), maxOf(flashEnergy, annealFlash))
+        if (nTime >= 0) GLES20.glUniform1f(nTime, simTimeSec)
+        if (nRes >= 0) GLES20.glUniform2f(nRes, surfaceWidth.toFloat(), surfaceHeight.toFloat())
+        if (nTilt >= 0) GLES20.glUniform2f(nTilt, tiltX, tiltY)
+        if (nPrimary >= 0) GLES20.glUniform3fv(nPrimary, 1, primaryColor, 0)
+        if (nSecondary >= 0) GLES20.glUniform3fv(nSecondary, 1, secondaryColor, 0)
+        if (nEnergy >= 0) GLES20.glUniform1f(nEnergy, audioEnergy + breath * 0.3f)
+        if (nBackdrop >= 0) GLES20.glUniform1f(nBackdrop, backdropMode)
+        if (nFlash >= 0) GLES20.glUniform1f(nFlash, maxOf(flashEnergy, annealFlash))
 
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-        GLES20.glDisableVertexAttribArray(posLoc)
+        GLES20.glDisableVertexAttribArray(nPos)
     }
 
     private fun drawCrystals(camX: Float, camY: Float, camZ: Float) {
-        if (crystalProg == 0) return
+        if (crystalProg == 0 || cPos < 0 || cNorm < 0 || cBary < 0 || cGrowth < 0) return
         val heroMesh = crystalMesh ?: return
 
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
@@ -577,38 +690,40 @@ class CelestialRenderer(
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glUseProgram(crystalProg)
 
-        val posLoc = GLES20.glGetAttribLocation(crystalProg, "aPosition")
-        val normLoc = GLES20.glGetAttribLocation(crystalProg, "aNormal")
-        val baryLoc = GLES20.glGetAttribLocation(crystalProg, "aBarycentric")
-        GLES20.glEnableVertexAttribArray(posLoc)
-        GLES20.glEnableVertexAttribArray(normLoc)
-        GLES20.glEnableVertexAttribArray(baryLoc)
+        GLES20.glEnableVertexAttribArray(cPos)
+        GLES20.glEnableVertexAttribArray(cNorm)
+        GLES20.glEnableVertexAttribArray(cBary)
+        GLES20.glEnableVertexAttribArray(cGrowth)
 
-        GLES20.glUniform3f(GLES20.glGetUniformLocation(crystalProg, "uCameraPos"), camX, camY, camZ)
-        GLES20.glUniform3f(GLES20.glGetUniformLocation(crystalProg, "uLightDir"), tiltX * 1.4f + 0.35f, -tiltY * 1.2f + 0.65f, tiltZ)
-        GLES20.glUniform3fv(GLES20.glGetUniformLocation(crystalProg, "uPrimaryColor"), 1, primaryColor, 0)
-        GLES20.glUniform3fv(GLES20.glGetUniformLocation(crystalProg, "uSecondaryColor"), 1, secondaryColor, 0)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uTime"), simTimeSec)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uEnergy"), audioEnergy + breath * 0.3f)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uMohs"), mohsHardness)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uOpacity"), 0.97f)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uTomography"), tomography)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uHeatGlow"), heatGlow + breath * 0.34f + annealFlash * 0.5f)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uChladniM"), chladniM)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uChladniN"), chladniN)
+        if (cCam >= 0) GLES20.glUniform3f(cCam, camX, camY, camZ)
+        if (cLight >= 0) GLES20.glUniform3f(cLight, tiltX * 1.4f + 0.35f, -tiltY * 1.2f + 0.65f, tiltZ)
+        if (cPrimary >= 0) GLES20.glUniform3fv(cPrimary, 1, primaryColor, 0)
+        if (cSecondary >= 0) GLES20.glUniform3fv(cSecondary, 1, secondaryColor, 0)
+        if (cTime >= 0) GLES20.glUniform1f(cTime, simTimeSec)
+        if (cEnergy >= 0) GLES20.glUniform1f(cEnergy, audioEnergy + breath * 0.3f)
+        if (cMohs >= 0) GLES20.glUniform1f(cMohs, mohsHardness)
+        if (cOpacity >= 0) GLES20.glUniform1f(cOpacity, 0.97f)
+        if (cTomo >= 0) GLES20.glUniform1f(cTomo, tomography)
+        if (cHeat >= 0) GLES20.glUniform1f(cHeat, heatGlow + breath * 0.34f + annealFlash * 0.5f)
+        if (cChladniM >= 0) GLES20.glUniform1f(cChladniM, chladniM)
+        if (cChladniN >= 0) GLES20.glUniform1f(cChladniN, chladniN)
+        if (cBirth >= 0) GLES20.glUniform1f(cBirth, simTimeSec - birthTime)
+        if (cKintsugi >= 0) GLES20.glUniform1f(cKintsugi, smoothKintsugi)
+        if (cClarity >= 0) GLES20.glUniform1f(cClarity, smoothClarity)
+        if (cDispersion >= 0) GLES20.glUniform1f(cDispersion, smoothDispersion)
+        if (cElevation >= 0) GLES20.glUniform1f(cElevation, smoothElevation)
 
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uBirth"), simTimeSec - birthTime)
-        val growth = GLES20.glGetAttribLocation(crystalProg, "aGrowth")
-        GLES20.glEnableVertexAttribArray(growth)
-        val g=pendingSpecimen?.genes
-        if(g!=null && g.size==11) {
-            GLES20.glUniform4f(GLES20.glGetUniformLocation(crystalProg,"uPalm"),g[6]/255f,g[7]/255f,g[8]/255f,g[9]/255f)
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg,"uOpacity"),0.84f+0.14f*sin(g[10]*PI/255).toFloat())
-        } else GLES20.glUniform4f(GLES20.glGetUniformLocation(crystalProg,"uPalm"),0f,0f,0f,0f)
+        val g = pendingSpecimen?.genes
+        if (g != null && g.size == 11) {
+            if (cPalm >= 0) GLES20.glUniform4f(cPalm, g[6] / 255f, g[7] / 255f, g[8] / 255f, g[9] / 255f)
+            if (cOpacity >= 0) GLES20.glUniform1f(cOpacity, 0.84f + 0.14f * sin(g[10] * PI / 255).toFloat())
+        } else if (cPalm >= 0) {
+            GLES20.glUniform4f(cPalm, 0f, 0f, 0f, 0f)
+        }
         val bobY = sin(simTimeSec * 1.6f) * 0.035f
         val frame = ArrayList<Projection>(fragments.size)
-        val rx = 0.84f * minOf(surfaceHeight,surfaceWidth) / surfaceWidth
-        val ry = 0.84f * minOf(surfaceHeight,surfaceWidth) / surfaceHeight
+        val rx = 0.84f * minOf(surfaceHeight, surfaceWidth) / surfaceWidth
+        val ry = 0.84f * minOf(surfaceHeight, surfaceWidth) / surfaceHeight
         for (piece in fragments) {
             val mesh = piece.solid ?: heroMesh
             Matrix.setIdentityM(modelMatrix, 0)
@@ -619,58 +734,54 @@ class CelestialRenderer(
             Matrix.scaleM(modelMatrix, 0, pulseScale, pulseScale, pulseScale)
             Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
             if (piece.solid != null) {
-                val last=displacement[piece.id] ?: displacement[piece.id.substringBeforeLast('.')] ?: Vec2(0f,0f)
-                val k=if (scene.reduced) 1f else 0.16f
-                val at=Vec2(last.x+(piece.offsetX-last.x)*k,last.y+(piece.offsetY-last.y)*k)
-                displacement[piece.id]=at
-                for(i in 0..12 step 4) {
-                    mvpMatrix[i]+=at.x*rx*mvpMatrix[i+3]
-                    mvpMatrix[i+1]-=at.y*ry*mvpMatrix[i+3]
+                val last = displacement[piece.id] ?: displacement[piece.id.substringBeforeLast('.')] ?: Vec2(0f, 0f)
+                val k = if (scene.reduced) 1f else 0.16f
+                val at = Vec2(last.x + (piece.offsetX - last.x) * k, last.y + (piece.offsetY - last.y) * k)
+                displacement[piece.id] = at
+                for (i in 0..12 step 4) {
+                    mvpMatrix[i] += at.x * rx * mvpMatrix[i + 3]
+                    mvpMatrix[i + 1] -= at.y * ry * mvpMatrix[i + 3]
                 }
             }
-            drawSingleMesh(mesh, posLoc, normLoc, baryLoc)
-            val touch=mvpMatrix.copyOf()
-            for(i in 0..12 step 4) {
-                touch[i]/=rx
-                touch[i+1]/=-ry
+            drawSingleMesh(mesh)
+            val touch = mvpMatrix.copyOf()
+            for (i in 0..12 step 4) {
+                touch[i] /= rx
+                touch[i + 1] /= -ry
             }
-            frame.add(Projection(piece.id,mesh,touch))
+            frame.add(Projection(piece.id, mesh, touch))
         }
-        scene.frame=frame
+        scene.frame = frame
 
-        GLES20.glDisableVertexAttribArray(posLoc)
-        GLES20.glDisableVertexAttribArray(normLoc)
-        GLES20.glDisableVertexAttribArray(growth)
-        GLES20.glDisableVertexAttribArray(baryLoc)
+        GLES20.glDisableVertexAttribArray(cPos)
+        GLES20.glDisableVertexAttribArray(cNorm)
+        GLES20.glDisableVertexAttribArray(cGrowth)
+        GLES20.glDisableVertexAttribArray(cBary)
     }
 
-    private fun drawSingleMesh(mesh: CrystalMeshData, posLoc: Int, normLoc: Int, baryLoc: Int) {
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(crystalProg, "uModelMatrix"), 1, false, modelMatrix, 0)
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(crystalProg, "uMvpMatrix"), 1, false, mvpMatrix, 0)
+    private fun drawSingleMesh(mesh: CrystalMeshData) {
+        if (cModel >= 0) GLES20.glUniformMatrix4fv(cModel, 1, false, modelMatrix, 0)
+        if (cMvp >= 0) GLES20.glUniformMatrix4fv(cMvp, 1, false, mvpMatrix, 0)
 
         mesh.vertexBuffer.position(0)
-        GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, CrystalMeshBuilder.STRIDE_BYTES, mesh.vertexBuffer)
+        GLES20.glVertexAttribPointer(cPos, 3, GLES20.GL_FLOAT, false, CrystalMeshBuilder.STRIDE_BYTES, mesh.vertexBuffer)
         mesh.vertexBuffer.position(3)
-        GLES20.glVertexAttribPointer(normLoc, 3, GLES20.GL_FLOAT, false, CrystalMeshBuilder.STRIDE_BYTES, mesh.vertexBuffer)
+        GLES20.glVertexAttribPointer(cNorm, 3, GLES20.GL_FLOAT, false, CrystalMeshBuilder.STRIDE_BYTES, mesh.vertexBuffer)
         mesh.vertexBuffer.position(6)
-        GLES20.glVertexAttribPointer(baryLoc, 3, GLES20.GL_FLOAT, false, CrystalMeshBuilder.STRIDE_BYTES, mesh.vertexBuffer)
-
+        GLES20.glVertexAttribPointer(cBary, 3, GLES20.GL_FLOAT, false, CrystalMeshBuilder.STRIDE_BYTES, mesh.vertexBuffer)
         mesh.vertexBuffer.position(9)
-        GLES20.glVertexAttribPointer(GLES20.glGetAttribLocation(crystalProg, "aGrowth"), 1,
-            GLES20.GL_FLOAT, false, CrystalMeshBuilder.STRIDE_BYTES, mesh.vertexBuffer)
+        GLES20.glVertexAttribPointer(cGrowth, 1, GLES20.GL_FLOAT, false, CrystalMeshBuilder.STRIDE_BYTES, mesh.vertexBuffer)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.vertexCount)
     }
 
     private fun drawHarmonicRings() {
-        if (lineProg == 0 || tomography < 0.5f) return
+        if (lineProg == 0 || lPos < 0 || lCol < 0 || tomography < 0.5f) return
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
         GLES20.glUseProgram(lineProg)
 
-        val posLoc = GLES20.glGetAttribLocation(lineProg, "aPosition")
-        val colLoc = GLES20.glGetAttribLocation(lineProg, "aColor")
-        GLES20.glEnableVertexAttribArray(posLoc)
-        GLES20.glDisableVertexAttribArray(colLoc)
+        GLES20.glEnableVertexAttribArray(lPos)
+        GLES20.glDisableVertexAttribArray(lCol)
 
         for (i in 0..2) {
             val scale = 1.18f + i * 0.28f + audioEnergy * 0.14f * (i + 1)
@@ -680,68 +791,111 @@ class CelestialRenderer(
             Matrix.scaleM(modelMatrix, 0, scale, scale, scale)
             Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
 
-            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(lineProg, "uMvpMatrix"), 1, false, mvpMatrix, 0)
+            if (lMvp >= 0) GLES20.glUniformMatrix4fv(lMvp, 1, false, mvpMatrix, 0)
             val tint = if (i % 2 == 0) primaryColor else secondaryColor
             val alpha = (0.20f + audioEnergy * 0.45f).coerceIn(0.15f, 0.72f)
-            GLES20.glVertexAttrib4f(colLoc, tint[0], tint[1], tint[2], alpha)
+            GLES20.glVertexAttrib4f(lCol, tint[0], tint[1], tint[2], alpha)
             GLES20.glLineWidth(2.0f + audioEnergy * 2.5f)
             ringBuffer.position(0)
-            GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 0, ringBuffer)
+            GLES20.glVertexAttribPointer(lPos, 3, GLES20.GL_FLOAT, false, 0, ringBuffer)
             GLES20.glDrawArrays(GLES20.GL_LINE_STRIP, 0, ringVertexCount)
         }
-        GLES20.glDisableVertexAttribArray(posLoc)
+        // Subtle 7-day aura glow ring encoding the last week's tones
+        val week = sevenDayAuraColors
+        if (week.isNotEmpty()) {
+            val scale = 1.92f + breath * 0.08f
+            Matrix.setIdentityM(modelMatrix, 0)
+            Matrix.rotateM(modelMatrix, 0, 72f, 1f, 0f, 0f)
+            Matrix.rotateM(modelMatrix, 0, simTimeSec * 4.5f, 0f, 0f, 1f)
+            Matrix.scaleM(modelMatrix, 0, scale, scale, scale)
+            Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+            if (lMvp >= 0) GLES20.glUniformMatrix4fv(lMvp, 1, false, mvpMatrix, 0)
+            val latest = week.last()
+            val rr = ((latest ushr 16) and 0xFF) / 255f
+            val gg = ((latest ushr 8) and 0xFF) / 255f
+            val bb = (latest and 0xFF) / 255f
+            GLES20.glVertexAttrib4f(lCol, rr, gg, bb, 0.24f + smoothKintsugi * 0.24f)
+            GLES20.glLineWidth(2.2f)
+            ringBuffer.position(0)
+            GLES20.glVertexAttribPointer(lPos, 3, GLES20.GL_FLOAT, false, 0, ringBuffer)
+            GLES20.glDrawArrays(GLES20.GL_LINE_STRIP, 0, ringVertexCount)
+        }
+        GLES20.glDisableVertexAttribArray(lPos)
     }
 
     private val lineData = FloatArray(64 * 7)
 
     private fun drawDynamicLines() {
-        if (lineProg == 0) return
+        if (lineProg == 0 || lPos < 0 || lCol < 0) return
         var verts = 0
 
         if (fragments.size > 1 && audioEnergy > 0.03f) {
             for (i in 1 until fragments.size) {
-                for (j in i-1..i) {
+                for (j in i - 1..i) {
+                    if (verts >= 62) break
                     val shard = fragments[j]
-                    putLineVert(lineData, verts++, shard.centroid.x + shard.offsetX,
+                    putLineVert(
+                        lineData, verts++, shard.centroid.x + shard.offsetX,
                         -shard.centroid.y - shard.offsetY, 0.8f, primaryColor[0],
-                        primaryColor[1], primaryColor[2], audioEnergy.coerceAtMost(0.7f))
+                        primaryColor[1], primaryColor[2], audioEnergy.coerceAtMost(0.7f)
+                    )
                 }
             }
         }
 
-        // Laser cleavage blade drawn along finger path
         val cs = cleaveStart
         val ce = cleaveEnd
-        if (cs != null && ce != null && verts + 2 <= 64) {
-            putLineVert(lineData, verts++, cs.x, -cs.y, 1.35f, 1f, 0.92f, 0.55f, 0.95f)
-            putLineVert(lineData, verts++, ce.x, -ce.y, 1.35f, 1f, 0.35f, 0.25f, 0.95f)
-        }
+        val arcVerts = verts
 
-        if (verts == 0) return
-        dynamicLineBuffer.position(0)
-        dynamicLineBuffer.put(lineData, 0, verts * 7)
-        dynamicLineBuffer.position(0)
+        if (arcVerts == 0 && (cs == null || ce == null)) return
 
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
         GLES20.glUseProgram(lineProg)
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(lineProg, "uMvpMatrix"), 1, false, touchProjection, 0)
+        if (lMvp >= 0) GLES20.glUniformMatrix4fv(lMvp, 1, false, touchProjection, 0)
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
-        GLES20.glLineWidth(4.0f)
 
-        val posLoc = GLES20.glGetAttribLocation(lineProg, "aPosition")
-        val colLoc = GLES20.glGetAttribLocation(lineProg, "aColor")
-        GLES20.glEnableVertexAttribArray(posLoc)
-        GLES20.glEnableVertexAttribArray(colLoc)
+        GLES20.glEnableVertexAttribArray(lPos)
+        GLES20.glEnableVertexAttribArray(lCol)
 
-        dynamicLineBuffer.position(0)
-        GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, 28, dynamicLineBuffer)
-        dynamicLineBuffer.position(3)
-        GLES20.glVertexAttribPointer(colLoc, 4, GLES20.GL_FLOAT, false, 28, dynamicLineBuffer)
+        if (arcVerts > 0) {
+            dynamicLineBuffer.position(0)
+            dynamicLineBuffer.put(lineData, 0, arcVerts * 7)
+            dynamicLineBuffer.position(0)
+            GLES20.glLineWidth(3.5f)
+            GLES20.glVertexAttribPointer(lPos, 3, GLES20.GL_FLOAT, false, 28, dynamicLineBuffer)
+            dynamicLineBuffer.position(3)
+            GLES20.glVertexAttribPointer(lCol, 4, GLES20.GL_FLOAT, false, 28, dynamicLineBuffer)
+            GLES20.glDrawArrays(GLES20.GL_LINES, 0, arcVerts)
+        }
 
-        GLES20.glDrawArrays(GLES20.GL_LINES, 0, verts)
-        GLES20.glDisableVertexAttribArray(posLoc)
-        GLES20.glDisableVertexAttribArray(colLoc)
+        // Dual-pass incandescent laser blade for cleaving (wide mineral halo + hot core)
+        if (cs != null && ce != null) {
+            putLineVert(lineData, 0, cs.x, -cs.y, 1.35f, primaryColor[0], primaryColor[1], primaryColor[2], 0.55f)
+            putLineVert(lineData, 1, ce.x, -ce.y, 1.35f, secondaryColor[0], secondaryColor[1], secondaryColor[2], 0.55f)
+            dynamicLineBuffer.position(0)
+            dynamicLineBuffer.put(lineData, 0, 14)
+            GLES20.glLineWidth(11.0f)
+            dynamicLineBuffer.position(0)
+            GLES20.glVertexAttribPointer(lPos, 3, GLES20.GL_FLOAT, false, 28, dynamicLineBuffer)
+            dynamicLineBuffer.position(3)
+            GLES20.glVertexAttribPointer(lCol, 4, GLES20.GL_FLOAT, false, 28, dynamicLineBuffer)
+            GLES20.glDrawArrays(GLES20.GL_LINES, 0, 2)
+
+            putLineVert(lineData, 0, cs.x, -cs.y, 1.35f, 1f, 0.96f, 0.80f, 0.98f)
+            putLineVert(lineData, 1, ce.x, -ce.y, 1.35f, 1f, 0.52f, 0.34f, 0.98f)
+            dynamicLineBuffer.position(0)
+            dynamicLineBuffer.put(lineData, 0, 14)
+            GLES20.glLineWidth(3.0f)
+            dynamicLineBuffer.position(0)
+            GLES20.glVertexAttribPointer(lPos, 3, GLES20.GL_FLOAT, false, 28, dynamicLineBuffer)
+            dynamicLineBuffer.position(3)
+            GLES20.glVertexAttribPointer(lCol, 4, GLES20.GL_FLOAT, false, 28, dynamicLineBuffer)
+            GLES20.glDrawArrays(GLES20.GL_LINES, 0, 2)
+        }
+
+        GLES20.glDisableVertexAttribArray(lPos)
+        GLES20.glDisableVertexAttribArray(lCol)
     }
 
     private fun putLineVert(arr: FloatArray, idx: Int, x: Float, y: Float, z: Float, r: Float, g: Float, b: Float, a: Float) {
@@ -751,34 +905,31 @@ class CelestialRenderer(
     }
 
     private fun drawParticles() {
-        if (particleProg == 0 || particlePool.activeCount == 0) return
+        if (particleProg == 0 || pPos < 0 || pCol < 0 || pSize < 0 || particlePool.activeCount == 0) return
         GLES20.glDisable(GLES20.GL_DEPTH_TEST)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
         GLES20.glUseProgram(particleProg)
 
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(particleProg, "uMvpMatrix"), 1, false, vpMatrix, 0)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(particleProg, "uPixelRatio"), pixelRatio)
+        if (pMvp >= 0) GLES20.glUniformMatrix4fv(pMvp, 1, false, vpMatrix, 0)
+        if (pRatio >= 0) GLES20.glUniform1f(pRatio, pixelRatio)
 
-        val posLoc = GLES20.glGetAttribLocation(particleProg, "aPosition")
-        val colLoc = GLES20.glGetAttribLocation(particleProg, "aColor")
-        val sizeLoc = GLES20.glGetAttribLocation(particleProg, "aSize")
-        GLES20.glEnableVertexAttribArray(posLoc)
-        GLES20.glEnableVertexAttribArray(colLoc)
-        GLES20.glEnableVertexAttribArray(sizeLoc)
+        GLES20.glEnableVertexAttribArray(pPos)
+        GLES20.glEnableVertexAttribArray(pCol)
+        GLES20.glEnableVertexAttribArray(pSize)
 
         particlePool.vertexBuffer.position(0)
-        GLES20.glVertexAttribPointer(posLoc, 3, GLES20.GL_FLOAT, false, ParticleSystemPool.STRIDE_BYTES, particlePool.vertexBuffer)
+        GLES20.glVertexAttribPointer(pPos, 3, GLES20.GL_FLOAT, false, ParticleSystemPool.STRIDE_BYTES, particlePool.vertexBuffer)
         particlePool.vertexBuffer.position(3)
-        GLES20.glVertexAttribPointer(colLoc, 4, GLES20.GL_FLOAT, false, ParticleSystemPool.STRIDE_BYTES, particlePool.vertexBuffer)
+        GLES20.glVertexAttribPointer(pCol, 4, GLES20.GL_FLOAT, false, ParticleSystemPool.STRIDE_BYTES, particlePool.vertexBuffer)
         particlePool.vertexBuffer.position(7)
-        GLES20.glVertexAttribPointer(sizeLoc, 1, GLES20.GL_FLOAT, false, ParticleSystemPool.STRIDE_BYTES, particlePool.vertexBuffer)
+        GLES20.glVertexAttribPointer(pSize, 1, GLES20.GL_FLOAT, false, ParticleSystemPool.STRIDE_BYTES, particlePool.vertexBuffer)
 
         GLES20.glDrawArrays(GLES20.GL_POINTS, 0, particlePool.activeCount)
 
-        GLES20.glDisableVertexAttribArray(posLoc)
-        GLES20.glDisableVertexAttribArray(colLoc)
-        GLES20.glDisableVertexAttribArray(sizeLoc)
+        GLES20.glDisableVertexAttribArray(pPos)
+        GLES20.glDisableVertexAttribArray(pCol)
+        GLES20.glDisableVertexAttribArray(pSize)
     }
 
     private fun captureFrameBitmap(): Bitmap? {
@@ -830,6 +981,13 @@ fun CelestialCrystalViewport(
     onCleaveMove: (Vec2) -> Unit,
     onCleaveEnd: () -> Unit,
     onFpsUpdate: (Int) -> Unit = {},
+    heatGlow: Float = 0f,
+    kintsugiLevel: Float = 0f,
+    clarityLevel: Float = 0.5f,
+    dispersionFactor: Float = 1f,
+    elevationOffset: Float = 0f,
+    orbitSpeedMultiplier: Float = 1f,
+    sevenDayColors: List<Long> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -884,7 +1042,14 @@ fun CelestialCrystalViewport(
                 tomography = tomographyEnabled,
                 modeEnergies = modeEnergies,
                 tilt = tilt,
-                annealFlash = annealFlash
+                annealFlash = annealFlash,
+                heatGlow = heatGlow,
+                kintsugiLevel = kintsugiLevel,
+                clarityLevel = clarityLevel,
+                dispersionFactor = dispersionFactor,
+                elevationOffset = elevationOffset,
+                orbitSpeedMultiplier = orbitSpeedMultiplier,
+                sevenDayColors = sevenDayColors
             )
         },
         modifier = modifier

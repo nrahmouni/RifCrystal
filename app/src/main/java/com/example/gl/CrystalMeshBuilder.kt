@@ -36,10 +36,11 @@ object CrystalMeshBuilder {
                 specimen.forgeTempCelsius.hashCode()
         )
         val verts = ArrayList<Float>(45000)
-        val title=specimen.sourceText.lowercase()
+        val title = java.text.Normalizer.normalize(specimen.sourceText.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
         val step="esmeralda" in title || "zafiro" in title
         val gold=Regex("""\b(oro|dorad[oa])\b""").containsMatchIn(title)
-        if(step || "diamante" in title || "joya" in title || "rubí" in title || gold) {
+        if(step || "diamante" in title || "joya" in title || "rubi" in title || gold) {
             gem(verts,1.19f,0.12f,step,gold)
             return pack(verts)
         }

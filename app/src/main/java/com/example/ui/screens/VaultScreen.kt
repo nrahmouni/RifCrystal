@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,6 +41,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -82,6 +86,17 @@ fun VaultScreen(
     onOpenCrystallize: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var filter by remember { mutableIntStateOf(0) } // 0=Todos, 1=Puros, 2=Aleaciones
+    val pureCount = remember(state.specimens) { state.specimens.count { !it.isHybrid } }
+    val hybridCount = remember(state.specimens) { state.specimens.count { it.isHybrid } }
+    val visibleSpecimens = remember(state.specimens, filter) {
+        when (filter) {
+            1 -> state.specimens.filter { !it.isHybrid }
+            2 -> state.specimens.filter { it.isHybrid }
+            else -> state.specimens
+        }
+    }
+
     val infiniteSpin = rememberInfiniteTransition(label = "vault_spin")
     val spinDeg by infiniteSpin.animateFloat(
         initialValue = 0f,
@@ -153,6 +168,36 @@ fun VaultScreen(
                 }
                 Spacer(modifier = Modifier.height(14.dp))
 
+                if (state.vaultViewMode == VaultViewMode.LIST && state.specimens.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                    ) {
+                        listOf(
+                            0 to "Todos (${state.specimens.size})",
+                            1 to "Puros ($pureCount)",
+                            2 to "Aleaciones ($hybridCount)"
+                        ).forEach { (idx, label) ->
+                            val selected = filter == idx
+                            Surface(
+                                onClick = { filter = idx },
+                                shape = MaterialTheme.shapes.extraLarge,
+                                color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.75f) else MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("vault_filter_$idx")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (state.specimens.isEmpty()) {
                     Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                         Text(stringResource(R.string.vault_empty_tip), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -167,13 +212,21 @@ fun VaultScreen(
                             .fillMaxWidth()
                             .weight(1f)
                     )
+                } else if (visibleSpecimens.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = if (filter == 2) "Funde dos minerales en la Forja para crear aleaciones." else "No hay cristales en esta categoría.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 } else {
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(bottom = 88.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        items(state.specimens, key = { it.id }) { specimen ->
+                        items(visibleSpecimens, key = { it.id }) { specimen ->
                             VaultSpecimenCard(
                                 specimen = specimen,
                                 isActive = specimen.id == state.activeSpecimenId,
@@ -214,14 +267,14 @@ private fun VaultModePill(
         onClick = onClick,
         shape = MaterialTheme.shapes.extraLarge,
         color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f) else Color.Transparent,
-        modifier = Modifier.testTag(tag)
+        modifier = Modifier.heightIn(min = 48.dp).testTag(tag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
+            Icon(icon, contentDescription = null, tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
             Text(label, style = MaterialTheme.typography.labelSmall, color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -312,9 +365,12 @@ private fun ConstellationLineageMap(
                     color = Color.White.copy(alpha = 0.92f)
                 )
                 val measured = textMeasurer.measure(sp.mineralName, style)
+                val maxLabelX = (size.width - measured.size.width - 8f).coerceAtLeast(8f)
+                val labelX = (pos.x - measured.size.width * 0.5f).coerceIn(8f, maxLabelX)
+                val labelY = (pos.y + 18f).coerceIn(8f, (size.height - measured.size.height - 8f).coerceAtLeast(8f))
                 drawText(
                     measured,
-                    topLeft = Offset(pos.x - measured.size.width * 0.5f, pos.y + 18f)
+                    topLeft = Offset(labelX, labelY)
                 )
             }
         }

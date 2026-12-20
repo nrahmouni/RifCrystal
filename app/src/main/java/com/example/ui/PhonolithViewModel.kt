@@ -12,11 +12,20 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.LithophoneAudioEngine
+import com.example.audio.StoneDna
 import com.example.audio.WavExporter
+import com.example.data.MirrorSnapshot
+import com.example.data.MirrorVault
 import com.example.data.PhonolithDatabase
 import com.example.data.SpecimenRepository
 import com.example.domain.ChamberBackdrop
 import com.example.domain.CrystalShard
+import com.example.domain.CuratedLine
+import com.example.domain.CuratedLines
+import com.example.domain.EmotionalState
+import com.example.domain.MirrorEntry
+import com.example.domain.MirrorEvolution
+import com.example.domain.MirrorProfile
 import com.example.domain.PhoneticCrystallizer
 import com.example.domain.PhonolithSpecimen
 import com.example.domain.ShockwaveEvent
@@ -26,6 +35,8 @@ import com.example.domain.VaultViewMode
 import com.example.domain.Vec2
 import com.example.sensor.HapticResonator
 import com.example.sensor.SeismicTiltSensor
+import java.time.LocalDate
+import java.time.LocalTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -63,7 +74,7 @@ data class PhonolithUiState(
     val backdrop: ChamberBackdrop = ChamberBackdrop.DEEP_NEBULA,
     val tomographyEnabled: Boolean = false,
     val breath: Breath? = null,
-    val showFps: Boolean = true,
+    val showFps: Boolean = false,
     val currentFps: Int = 60,
     val muted: Boolean = false,
     val isRecordingAudio: Boolean = false,
@@ -88,7 +99,22 @@ data class PhonolithUiState(
     val annealFlash: Float = 0f,
     val vaultViewMode: VaultViewMode = VaultViewMode.LIST,
     val introProgress: Float = 0f,
-    val statusBanner: String? = null
+    val statusBanner: String? = null,
+    // Emotional Mirror & private sanctuary state
+    val mirrorProfile: MirrorProfile = MirrorProfile(),
+    val mirrorEntries: List<MirrorEntry> = emptyList(),
+    val favoriteLines: List<String> = emptyList(),
+    val activeEmotion: EmotionalState? = null,
+    val activeLine: CuratedLine? = null,
+    val showArrival: Boolean = false,
+    val showLightCapsuleSheet: Boolean = false,
+    val showMirrorSheet: Boolean = false,
+    val onlyLightMode: Boolean = false,
+    val showLightEcho: Boolean = true,
+    val lastVisitEpochDay: Long? = null,
+    val exportingSession: Boolean = false,
+    val activePresetId: Int = 1,
+    val autoStartMusic: Boolean = true
 ) {
     val activeSpecimen: PhonolithSpecimen?
         get() = specimens.firstOrNull { it.id == activeSpecimenId } ?: specimens.firstOrNull()
@@ -103,6 +129,8 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
     private val tiltSensor = SeismicTiltSensor(application)
     private val haptics = HapticResonator(application)
     private val repository = SpecimenRepository(PhonolithDatabase.getInstance(application).specimenDao())
+    private val mirrorVault = MirrorVault(application)
+    private var mirrorSnapshot = MirrorSnapshot()
     private val prefs = application.getSharedPreferences("phonolith_prefs", Context.MODE_PRIVATE)
 
     private val _uiState = MutableStateFlow(createInitialState())
@@ -115,13 +143,13 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
     private var bannerJob: Job? = null
     private var nextShockwaveId = 1L
     private var nextSnapshotId = 1L
-    private var cleaveGeneration = 1
     private val history = ArrayDeque<List<CrystalShard>>()
     private var cutting = false
     fun undo() {
         val old = history.removeLastOrNull() ?: return
-        if(old.first().id.startsWith(_uiState.value.activeSpecimenId+"_whole"))
-            _uiState.update { it.copy(shards=old) }
+        if (old.firstOrNull()?.id?.startsWith("${_uiState.value.activeSpecimenId}_whole") == true) {
+            _uiState.update { it.copy(shards = old) }
+        }
     }
 
 
@@ -137,9 +165,39 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
         Music.init(application)
         _uiState.value.scene.reduced=prefs.getBoolean("reduced",false)
         viewModelScope.launch {
-            val origin=withContext(Dispatchers.IO) { runCatching { OriginStore(application).load() }.getOrNull() }
-            if(origin!=null) install(origin,false)
-            _uiState.update { it.copy(ready=true,intro=origin==null && !prefs.getBoolean("guest",false)) }
+            val origin = withContext(Dispatchers.IO) { runCatching { OriginStore(application).load() }.getOrNull() }
+            val loadedMirror = withContext(Dispatchers.IO) { mirrorVault.load() }
+            mirrorSnapshot = loadedMirror
+            val profile = MirrorEvolution.compute(loadedMirror.entries, LocalDate.now().toEpochDay())
+            if (origin != null) install(origin, false)
+            val showIntro = origin == null && !prefs.getBoolean("guest", false)
+            val activeSpec = _uiState.value.activeSpecimen
+            val initialPreset = if (activeSpec != null) {
+                Music.presetIdForStone(application, activeSpec)
+            } else {
+                1
+            }
+            Music.applyPreset(initialPreset)
+            val autoEnabled = Music.isAutoStartEnabled(application)
+            _uiState.update {
+                it.copy(
+                    ready = true,
+                    intro = showIntro,
+                    showArrival = !showIntro,
+                    mirrorProfile = profile,
+                    mirrorEntries = loadedMirror.entries,
+                    favoriteLines = loadedMirror.favoriteLines,
+                    onlyLightMode = loadedMirror.onlyLightMode,
+                    showLightEcho = loadedMirror.showLightEcho,
+                    lastVisitEpochDay = loadedMirror.lastVisitEpochDay,
+                    activePresetId = initialPreset,
+                    autoStartMusic = autoEnabled
+                )
+            }
+            syncActiveDna()
+            if (!showIntro && autoEnabled && !_uiState.value.muted && activeSpec != null) {
+                runCatching { Music.play(application, activeSpec, buildStoneDna(activeSpec)) }
+            }
         }
     }
 
@@ -190,8 +248,233 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun guest() {
-        prefs.edit().putBoolean("guest",true).apply()
-        _uiState.update { it.copy(intro=false) }
+        prefs.edit().putBoolean("guest", true).apply()
+        _uiState.update { it.copy(intro = false, showArrival = true) }
+        val activeSpec = _uiState.value.activeSpecimen
+        if (_uiState.value.autoStartMusic && !_uiState.value.muted && activeSpec != null && !Music.playing.value) {
+            runCatching { Music.play(getApplication<Application>(), activeSpec, buildStoneDna(activeSpec)) }
+        }
+    }
+
+    // ---- 1,000 Peaceful Sound Sanctuary Presets ----
+
+    fun selectSoundPreset(presetId: Int) {
+        val specimen = _uiState.value.activeSpecimen ?: return
+        val safe = presetId.coerceIn(1, com.example.audio.SoundPresets.TOTAL_COUNT)
+        Music.savePresetForStone(getApplication<Application>(), specimen.id, safe)
+        _uiState.update { it.copy(activePresetId = safe) }
+    }
+
+    fun randomizeSoundPreset() {
+        val specimen = _uiState.value.activeSpecimen ?: return
+        val next = com.example.audio.SoundPresets.randomPeaceful((System.nanoTime() and 0x7FFFFFFFL).toInt()).id
+        Music.savePresetForStone(getApplication<Application>(), specimen.id, next)
+        _uiState.update { it.copy(activePresetId = next) }
+        showTransientBanner("Santuario #$next · ${com.example.audio.SoundPresets.get(next).name.substringBefore(" · ")}")
+    }
+
+    fun resetStoneSoundPreset() {
+        val specimen = _uiState.value.activeSpecimen ?: return
+        val autoId = Music.clearPresetForStone(
+            getApplication<Application>(),
+            specimen,
+            _uiState.value.activeEmotion?.scaleModeIndex ?: -1
+        )
+        _uiState.update { it.copy(activePresetId = autoId) }
+        showTransientBanner("Set original de ${specimen.mineralName}")
+    }
+
+    fun toggleAutoStartMusic() {
+        val next = !_uiState.value.autoStartMusic
+        Music.setAutoStart(getApplication<Application>(), next)
+        _uiState.update { it.copy(autoStartMusic = next) }
+    }
+
+    // ---- Emotional Mirror & Personalized Binaural DNA ----
+
+    fun buildStoneDna(specimen: PhonolithSpecimen? = _uiState.value.activeSpecimen): StoneDna {
+        val state = _uiState.value
+        val emotion = state.activeEmotion
+        val s = specimen ?: PhoneticCrystallizer.starterSpecimens().first()
+        return StoneDna(
+            systemOrdinal = s.crystalSystem.ordinal,
+            mohs = s.mohsHardness,
+            genes = s.genes.orEmpty(),
+            kintsugi = state.mirrorProfile.kintsugiLevel,
+            emotionOrdinal = emotion?.scaleModeIndex ?: -1,
+            binauralStartHz = emotion?.binauralStartHz ?: 8.5f,
+            binauralTargetHz = emotion?.binauralTargetHz ?: 7.5f,
+            sessionMinutes = Music.mix.value.minutes
+        )
+    }
+
+    private fun syncActiveDna() {
+        Music.activeDna.value = buildStoneDna()
+    }
+
+    private fun persistMirror(updated: MirrorSnapshot) {
+        mirrorSnapshot = updated
+        val profile = MirrorEvolution.compute(updated.entries, LocalDate.now().toEpochDay())
+        _uiState.update {
+            it.copy(
+                mirrorProfile = profile,
+                mirrorEntries = updated.entries,
+                favoriteLines = updated.favoriteLines,
+                onlyLightMode = updated.onlyLightMode,
+                showLightEcho = updated.showLightEcho,
+                lastVisitEpochDay = updated.lastVisitEpochDay
+            )
+        }
+        syncActiveDna()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { mirrorVault.save(updated) }
+        }
+    }
+
+    fun selectEmotion(state: EmotionalState, intensity: Float = 0.68f, customWord: String = "") {
+        val now = LocalDate.now()
+        val time = LocalTime.now()
+        val entry = MirrorEntry(
+            epochDay = now.toEpochDay(),
+            epochMs = System.currentTimeMillis(),
+            state = state,
+            intensity = intensity.coerceIn(0.25f, 1f),
+            customWord = customWord.take(20)
+        )
+        val line = if (_uiState.value.onlyLightMode) {
+            null
+        } else {
+            val capsules = mirrorSnapshot.entries.filter { it.lightNote.isNotBlank() }
+            if (state.isHeavy && mirrorSnapshot.showLightEcho && capsules.isNotEmpty() && (mirrorSnapshot.entries.size % 3 == 0)) {
+                val echoed = capsules.last()
+                CuratedLine("echo_${echoed.epochMs}", "«${echoed.lightNote}»", setOf(state))
+            } else {
+                CuratedLines.pick(state, time.hour, now.monthValue, mirrorSnapshot.recentLineIds)
+            }
+        }
+        val nextRecent = if (line != null && !line.id.startsWith("echo_")) {
+            (mirrorSnapshot.recentLineIds + line.id).takeLast(18)
+        } else {
+            mirrorSnapshot.recentLineIds
+        }
+        val nextSnapshot = mirrorSnapshot.copy(
+            entries = mirrorSnapshot.entries + entry,
+            recentLineIds = nextRecent,
+            lastVisitEpochDay = now.toEpochDay()
+        )
+        persistMirror(nextSnapshot)
+        selectBackdrop(state.suggestedWorld)
+        _uiState.update {
+            it.copy(
+                activeEmotion = state,
+                activeLine = line,
+                showArrival = false,
+                annealFlash = 0.48f
+            )
+        }
+        syncActiveDna()
+    }
+
+    fun dismissArrival() {
+        val today = LocalDate.now().toEpochDay()
+        if (mirrorSnapshot.lastVisitEpochDay != today) {
+            persistMirror(mirrorSnapshot.copy(lastVisitEpochDay = today))
+        }
+        _uiState.update { it.copy(showArrival = false) }
+    }
+
+    fun reopenArrival() {
+        _uiState.update { it.copy(showArrival = true) }
+    }
+
+    fun openLightCapsule() {
+        _uiState.update { it.copy(showLightCapsuleSheet = true) }
+    }
+
+    fun closeLightCapsule() {
+        _uiState.update { it.copy(showLightCapsuleSheet = false) }
+    }
+
+    fun saveLightCapsule(note: String) {
+        val clean = note.trim().take(96)
+        if (clean.isEmpty()) return
+        val today = LocalDate.now().toEpochDay()
+        val entry = MirrorEntry(
+            epochDay = today,
+            epochMs = System.currentTimeMillis(),
+            state = _uiState.value.activeEmotion ?: EmotionalState.GRATITUD,
+            intensity = 0.90f,
+            lightNote = clean
+        )
+        persistMirror(
+            mirrorSnapshot.copy(
+                entries = mirrorSnapshot.entries + entry,
+                lastVisitEpochDay = today
+            )
+        )
+        _uiState.update { it.copy(showLightCapsuleSheet = false, annealFlash = 0.55f) }
+        showTransientBanner("Luz guardada en tu espejo")
+    }
+
+    fun openMirrorSheet() {
+        _uiState.update { it.copy(showMirrorSheet = true) }
+    }
+
+    fun closeMirrorSheet() {
+        _uiState.update { it.copy(showMirrorSheet = false) }
+    }
+
+    fun toggleFavoriteLine(text: String) {
+        val current = mirrorSnapshot.favoriteLines
+        val updated = if (text in current) current - text else current + text
+        persistMirror(mirrorSnapshot.copy(favoriteLines = updated))
+        showTransientBanner(if (text in updated) "Verso guardado" else "Verso retirado")
+    }
+
+    fun toggleOnlyLightMode() {
+        val next = !mirrorSnapshot.onlyLightMode
+        persistMirror(mirrorSnapshot.copy(onlyLightMode = next))
+        if (next) _uiState.update { it.copy(activeLine = null) }
+    }
+
+    fun toggleLightEcho() {
+        persistMirror(mirrorSnapshot.copy(showLightEcho = !mirrorSnapshot.showLightEcho))
+    }
+
+    fun clearMirror() {
+        viewModelScope.launch(Dispatchers.IO) { mirrorVault.clear() }
+        mirrorSnapshot = MirrorSnapshot()
+        _uiState.update {
+            it.copy(
+                mirrorProfile = MirrorProfile(),
+                mirrorEntries = emptyList(),
+                favoriteLines = emptyList(),
+                activeEmotion = null,
+                activeLine = null,
+                onlyLightMode = false,
+                showLightEcho = true,
+                lastVisitEpochDay = null
+            )
+        }
+        syncActiveDna()
+        showTransientBanner("Espejo reiniciado")
+    }
+
+    fun exportBinauralSession(context: Context, minutes: Int) {
+        val specimen = _uiState.value.activeSpecimen ?: return
+        if (_uiState.value.exportingSession) return
+        val safeMinutes = if (minutes <= 0) 5 else minutes.coerceAtMost(15)
+        _uiState.update { it.copy(exportingSession = true) }
+        showTransientBanner("Tejiendo sesión de $safeMinutes min…")
+        viewModelScope.launch {
+            val file = Music.exportSession(context, specimen, buildStoneDna(specimen), Music.mix.value, safeMinutes)
+            _uiState.update { it.copy(exportingSession = false) }
+            if (file != null) {
+                WavExporter.shareFile(context, file, "audio/wav", "Sesión binaural · ${specimen.mineralName}")
+            } else {
+                showTransientBanner("No se pudo exportar la sesión")
+            }
+        }
     }
     fun reduced(value:Boolean) {
         prefs.edit().putBoolean("reduced",value).apply()
@@ -226,6 +509,11 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
         audioEngine.setMuted(_uiState.value.muted)
         audioEngine.start()
         tiltSensor.start()
+        val st = _uiState.value
+        val activeSpec = st.activeSpecimen
+        if (st.ready && !st.intro && st.autoStartMusic && !st.muted && activeSpec != null && !Music.playing.value) {
+            runCatching { Music.play(getApplication<Application>(), activeSpec, buildStoneDna(activeSpec)) }
+        }
     }
 
     fun onHostPause() {
@@ -280,7 +568,8 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
     private fun stopBreathing() {
         breathingJob?.cancel()
         breathingJob = null
-        _uiState.update { it.copy(breath = null,thought="") }
+        Music.mix.update { it.copy(breathPhase = 0f) }
+        _uiState.update { it.copy(breath = null, thought = "") }
     }
 
     fun toggleBreathing() {
@@ -303,16 +592,20 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
             while (isActive) {
                 val elapsed = SystemClock.elapsedRealtime() - start
                 if (elapsed >= duration) break
-                val breath = Breath(elapsed,duration,rise*1000,fall*1000)
-                if (rite in listOf(Rite.BREATH,Rite.BLOOM,Rite.GARDEN) && lastInhale != breath.inhale) {
-                    audioEngine.strikeCrystal(specimen.acousticModes, breath.pitch,
-                        specimen.mohsHardness, 0.1f, 0.32f)
+                val breath = Breath(elapsed, duration, rise * 1000, fall * 1000)
+                Music.mix.update { it.copy(breathPhase = breath.amplitude) }
+                if (rite in listOf(Rite.BREATH, Rite.BLOOM, Rite.GARDEN, Rite.LANTERN) && lastInhale != breath.inhale) {
+                    audioEngine.strikeCrystal(
+                        specimen.acousticModes, breath.pitch,
+                        specimen.mohsHardness, 0.1f, 0.32f
+                    )
                     lastInhale = breath.inhale
                 }
                 _uiState.update { it.copy(breath = breath) }
                 delay(32)
             }
-            _uiState.update { it.copy(breath = null,thought="") }
+            Music.mix.update { it.copy(breathPhase = 0f) }
+            _uiState.update { it.copy(breath = null, thought = "") }
         }
     }
 
@@ -413,7 +706,6 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
         val specimen = _uiState.value.specimens.firstOrNull { it.id == specimenId } ?: return
         audioEngine.stopBow()
         history.clear()
-        cleaveGeneration = 1
         _uiState.update {
             it.copy(
                 activeSpecimenId = specimen.id,
@@ -426,6 +718,13 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
         }
         audioEngine.triggerCrystallizeChime(specimen.acousticModes)
         haptics.pulseStrike(specimen.mohsHardness, 0.55f)
+        val presetId = Music.presetIdForStone(getApplication<Application>(), specimen, _uiState.value.activeEmotion?.scaleModeIndex ?: -1)
+        Music.applyPreset(presetId)
+        _uiState.update { it.copy(activePresetId = presetId) }
+        syncActiveDna()
+        if ((Music.playing.value || _uiState.value.autoStartMusic) && !_uiState.value.muted) {
+            runCatching { Music.play(getApplication<Application>(), specimen, buildStoneDna(specimen)) }
+        }
     }
 
     fun deleteSpecimen(specimenId: String) {
@@ -455,6 +754,11 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
             strikeOffsetFromCenter = distFromCenter.coerceIn(0f, 1f),
             velocity = 0.94f
         )
+        Music.notifyInteraction(
+            energyBoost = 0.65f,
+            accent = 0.85f,
+            pitchHint = ((-normalizedPoint.y + 1f) * 0.5f).coerceIn(0f, 1f)
+        )
         haptics.pulseStrike(specimen.mohsHardness, 0.9f)
 
         val now = System.currentTimeMillis()
@@ -481,6 +785,7 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
     fun onDoubleTapDetonate() {
         val specimen = _uiState.value.activeSpecimen ?: return
         audioEngine.triggerResonanceDetonation(specimen.acousticModes)
+        Music.notifyInteraction(energyBoost = 1.0f, accent = 1.0f, pitchHint = 0.72f)
         haptics.pulseForgeComplete()
         val now = System.currentTimeMillis()
         val wave1 = ShockwaveEvent(nextShockwaveId++, 0f, 0f, specimen.primaryAccentArgb, now, 1.8f)
@@ -509,6 +814,11 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
             pitchMultiplier = pitchShift,
             speedNormalized = normalizedSpeed.coerceIn(0.15f, 1f),
             positionBrightness = brightness
+        )
+        Music.notifyInteraction(
+            energyBoost = (0.35f + normalizedSpeed * 0.55f).coerceIn(0.35f, 0.9f),
+            accent = 0f,
+            pitchHint = brightness
         )
 
         _uiState.update { current ->
@@ -570,6 +880,7 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update { it.copy(shards=updated,annealFlash=0.36f,
                     lastStruckFrequencyHz=specimen.fundamentalHz*parts.first().pitchMultiplier) }
                 audioEngine.triggerCleavageCrack(specimen.acousticModes,parts[0].pitchMultiplier,parts[1].pitchMultiplier)
+                Music.notifyInteraction(energyBoost = 0.88f, accent = 0.92f, pitchHint = 0.84f)
                 haptics.pulseFracture()
             } finally { cutting=false }
         }
@@ -578,8 +889,8 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
     fun annealShards() {
         val specimen = _uiState.value.activeSpecimen ?: return
         history.clear()
-        cleaveGeneration = 1
         audioEngine.triggerCrystallizeChime(specimen.acousticModes)
+        Music.notifyInteraction(energyBoost = 0.52f, accent = 0.65f, pitchHint = 0.28f)
         haptics.pulseForgeComplete()
         _uiState.update {
             it.copy(
@@ -618,7 +929,6 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
         if (draft.isBlank()) return
         val newSpecimen = PhoneticCrystallizer.crystallize(draft)
         history.clear()
-        cleaveGeneration = 1
         viewModelScope.launch(Dispatchers.IO) {
             repository.save(newSpecimen)
         }
@@ -687,7 +997,6 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
                 repository.save(hybrid)
             }
             history.clear()
-            cleaveGeneration = 1
             _uiState.update { current ->
                 current.copy(
                     activeSpecimenId = hybrid.id,
@@ -712,6 +1021,7 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
                 val wave = audioEngine.readWaveform().toList()
                 val rms = audioEngine.readRms()
                 val now = System.currentTimeMillis()
+                Music.decayInteraction()
                 _uiState.update { current ->
                     val decayedShards = current.shards.map { shard ->
                         if (shard.energy > 0.01f) shard.copy(energy = shard.energy * 0.90f) else shard.copy(energy = 0f)

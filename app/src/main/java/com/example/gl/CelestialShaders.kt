@@ -32,7 +32,7 @@ object CelestialShaders {
         uniform vec3 uPrimaryColor;
         uniform vec3 uSecondaryColor;
         uniform float uEnergy;
-        uniform float uBackdropMode; // 0=Nebula, 1=Solar Corona, 2=Lunar Basalt, 3=Abyssal Void
+        uniform float uBackdropMode; // 0=Astralis, 1=Ignis, 2=Lunaria, 3=Borealis, 4=Eden, 5=Aqualis, 6=Aurea, 7=Nativus
         uniform float uFlash;
 
         float hash21(vec2 p) {
@@ -206,6 +206,7 @@ object CelestialShaders {
         uniform float uEnergy;
         uniform float uChladniM;
         uniform float uChladniN;
+        uniform float uElevation;
 
         varying vec3 vWorldPos;
         varying vec3 vWorldNormal;
@@ -226,6 +227,7 @@ object CelestialShaders {
                 displaced.y = mix(-0.82,aPosition.y,rise);
                 displaced *= 1.0 + wave * 0.009 * uEnergy;
             }
+            displaced.y += uElevation;
 
             vec4 worldPos = uModelMatrix * vec4(displaced, 1.0);
             vWorldPos = worldPos.xyz;
@@ -258,6 +260,9 @@ object CelestialShaders {
         uniform vec4 uPalm;
         uniform float uTomography;
         uniform float uHeatGlow;
+        uniform float uKintsugi;
+        uniform float uClarity;
+        uniform float uDispersion;
 
         uniform mat4 uModelMatrix;
         // Layered inclusions in object space, sampled along a bent view ray.
@@ -283,54 +288,101 @@ object CelestialShaders {
             vec3 N = normalize(vWorldNormal);
             vec3 V = normalize(uCameraPos - vWorldPos);
             vec3 L = normalize(uLightDir);
-            float ndv = abs(dot(N,V));
-            float rim = pow(1.0-min(ndv,1.0),3.0);
-            float grit = grain(floor(vLocalPos*240.0));
-            float key = max(dot(N,L),0.0);
-            vec3 R = reflect(-V,N);
-            float strip = 1.0-smoothstep(0.015,0.095,abs(R.x+0.52+0.25*R.y));
-            float top = smoothstep(0.72,0.95,R.y);
-            vec3 softbox = vec3(0.76,0.86,1.)*(strip+top*0.68)
-                         + vec3(1.,0.78,0.56)*smoothstep(0.93,0.99,R.x);
+            float ndv = clamp(abs(dot(N, V)), 0.0, 1.0);
+            // Schlick Fresnel tuned to dielectric mineral luster
+            float f0 = mix(0.04, 0.17, clamp((uMohs - 3.8) / 6.0, 0.0, 1.0));
+            float fresnel = f0 + (1.0 - f0) * pow(1.0 - ndv, 4.0);
+            float rim = pow(1.0 - ndv, 2.8);
+            float grit = grain(floor(vLocalPos * 240.0));
+            float key = max(dot(N, L), 0.0);
+            vec3 fillDir = normalize(vec3(-L.x * 0.8, 0.35, -0.45));
+            float fill = max(dot(N, fillDir), 0.0);
+            vec3 R = reflect(-V, N);
+            float strip = 1.0 - smoothstep(0.014, 0.088, abs(R.x + 0.50 + 0.24 * R.y));
+            float stripRight = 1.0 - smoothstep(0.020, 0.11, abs(R.x - 0.62 - 0.18 * R.y));
+            float top = smoothstep(0.70, 0.94, R.y);
+            vec3 softbox = vec3(0.78, 0.88, 1.0) * (strip + top * 0.72)
+                         + vec3(1.0, 0.80, 0.58) * (stripRight * 0.55 + smoothstep(0.92, 0.99, R.x));
+
             if (vGrowth < -2.5) {
-                float band=0.5+0.5*sin(R.y*10.0+R.x*5.0+vLocalPos.y*1.5);
-                vec3 metal=mix(vec3(.21,.072,.018),vec3(1.,.72,.25),band*.74+.24*key);
-                gl_FragColor=vec4(metal+softbox*vec3(1.,.89,.51)+vec3(1.,.88,.6)*pow(band,18.)*.56,1.);
+                float band = 0.5 + 0.5 * sin(R.y * 12.0 + R.x * 6.0 + vLocalPos.y * 1.8);
+                float brushed = cloud(vLocalPos * vec3(48.0, 8.0, 48.0));
+                vec3 metal = mix(vec3(0.20, 0.068, 0.018), vec3(1.0, 0.74, 0.28), band * 0.72 + 0.24 * key + brushed * 0.14);
+                gl_FragColor = vec4(metal + softbox * vec3(1.0, 0.90, 0.54) * (0.75 + fresnel * 0.6) + vec3(1.0, 0.90, 0.65) * pow(max(0.0, band), 16.0) * 0.62, 1.0);
                 return;
             }
             if (vGrowth < -1.5) {
-                gl_FragColor=vec4(mix(uPrimaryColor,vec3(1.,0.78,0.4),0.38+grit*0.32)*(0.65+0.55*key+uEnergy),1.);
+                // Conchoidal freshly cleaved inner face with crystalline sheen & edge heat
+                float shear = cloud(vLocalPos * 16.0) * 0.65 + cloud(vLocalPos * 42.0) * 0.35;
+                float ridge = pow(max(0.0, 1.0 - abs(fract(shear * 4.2) - 0.5) * 2.0), 10.0);
+                float spark = smoothstep(0.84, 1.0, grit) * shear;
+                vec3 cutBase = mix(uPrimaryColor, vec3(1.0, 0.82, 0.48), 0.36 + ridge * 0.34 + grit * 0.16);
+                vec3 cutCol = cutBase * (0.58 + 0.58 * key + 0.24 * fill + uEnergy * 0.55 + uHeatGlow * 0.45);
+                cutCol += softbox * (0.22 + fresnel * 0.55) + vec3(1.0, 0.95, 0.88) * spark * 0.9;
+                gl_FragColor = vec4(cutCol, 1.0);
                 return;
             }
             if (vGrowth < 0.0) {
-                float stone = cloud(vLocalPos*23.0)*0.68+grit*0.32;
-                vec3 basalt = vec3(0.14,0.13,0.17)*(0.25+key)*stone
-                            + softbox*stone*stone*0.38 + uPrimaryColor*rim*0.09;
-                gl_FragColor = vec4(basalt,1.);
+                float stoneMacro = cloud(vLocalPos * 14.0);
+                float stoneFine = cloud(vLocalPos * 38.0);
+                float stone = stoneMacro * 0.55 + stoneFine * 0.28 + grit * 0.17;
+                float ao = smoothstep(-1.18, -0.60, vLocalPos.y);
+                vec3 basalt = vec3(0.12, 0.11, 0.16) * (0.20 + key * 0.92 + fill * 0.22) * stone * (0.55 + 0.45 * ao)
+                            + softbox * stone * stone * (0.34 + fresnel * 0.32)
+                            + mix(uPrimaryColor, vec3(0.95, 0.75, 0.55), 0.28) * rim * 0.14;
+                gl_FragColor = vec4(basalt, 1.0);
                 return;
             }
 
-            vec3 ray = refract(-V,N,0.64);
-            vec3 p = vLocalPos + vec3(dot(ray,uModelMatrix[0].xyz),
-                dot(ray,uModelMatrix[1].xyz),dot(ray,uModelMatrix[2].xyz))*0.23;
-            float mist = cloud(p*4.8)*0.55 + cloud(p*15.)*0.30 + cloud(p*52.)*0.15;
-            float plane = dot(p,vec3(3.2,5.1,-2.3)+uPalm.xyz*2.)+sin(p.x*8.)*uPalm.w + mist*1.35;
-            float fault = pow(max(0.,1.-abs(fract(plane)-0.5)*2.),18.);
-            float sparkle = smoothstep(0.85,1.,grit)*smoothstep(0.53,0.85,mist);
-            float core = smoothstep(0.26,0.79,mist+0.12*R.y);
-            vec3 tint = mix(uPrimaryColor,uSecondaryColor,0.52*smoothstep(0.5,0.94,mist));
-            vec3 gem = mix(tint*tint*tint*0.27,tint*1.14,core);
-            gem *= (0.32+key*0.5+0.42*abs(R.x)+0.4*rim);
-            gem += tint*(fault*0.42+sparkle+uEnergy*(0.30+core*0.42)+uHeatGlow);
-            gem += vec3(1.,.68,.22)*smoothstep(.72,1.,fault)*uPalm.x;
-            gem += softbox*(0.25+rim*0.65+0.24*mist);
-            gem += vec3(1.,0.94,0.85)*pow(max(0.,dot(R,L)),24.+uMohs*7.);
-            float edge = min(vBary.x,min(vBary.y,vBary.z));
-            float glint = 1.-smoothstep(0.,0.016,edge);
-            gem += mix(tint,vec3(1.),0.65)*glint*(0.15+key*0.45+rim);
-            float contour = 1.-smoothstep(0.,0.075,abs(vWave));
-            gem += uTomography*(contour*0.65+glint*0.46)*vec3(0.7,0.92,1.);
-            gl_FragColor = vec4(gem,uOpacity-uTomography*0.31);
+            // Chromatic prismatic dispersion (RGB rays bent with slightly offset IOR, scaled by emotional mirror)
+            float disp = (0.028 + clamp((uMohs - 4.0) / 6.0, 0.0, 1.0) * 0.032) * clamp(uDispersion, 0.35, 1.85);
+            vec3 rayR = refract(-V, N, 0.64 - disp);
+            vec3 rayG = refract(-V, N, 0.64);
+            vec3 rayB = refract(-V, N, 0.64 + disp);
+            vec3 basisX = uModelMatrix[0].xyz;
+            vec3 basisY = uModelMatrix[1].xyz;
+            vec3 basisZ = uModelMatrix[2].xyz;
+            vec3 offsetR = vec3(dot(rayR, basisX), dot(rayR, basisY), dot(rayR, basisZ)) * 0.24;
+            vec3 offsetG = vec3(dot(rayG, basisX), dot(rayG, basisY), dot(rayG, basisZ)) * 0.24;
+            vec3 offsetB = vec3(dot(rayB, basisX), dot(rayB, basisY), dot(rayB, basisZ)) * 0.24;
+
+            vec3 p = vLocalPos + offsetG;
+            float mistR = cloud((vLocalPos + offsetR) * 5.2);
+            float mistG = cloud(p * 4.8) * 0.55 + cloud(p * 15.0) * 0.30 + cloud(p * 52.0) * 0.15;
+            float mistB = cloud((vLocalPos + offsetB) * 5.6);
+            float mist = mistG;
+            vec3 fire = vec3(mistR, mistG, mistB);
+
+            float plane = dot(p, vec3(3.2, 5.1, -2.3) + uPalm.xyz * 2.0) + sin(p.x * 8.0) * uPalm.w + mist * 1.35;
+            float fault = pow(max(0.0, 1.0 - abs(fract(plane) - 0.5) * 2.0), 18.0);
+            float kintsugiVein = pow(max(0.0, 1.0 - abs(fract(plane * 1.35 + mist * 0.72) - 0.5) * 2.0), 28.0);
+            float sparkle = smoothstep(0.84, 1.0, grit) * smoothstep(0.50, 0.86, mist);
+            float core = smoothstep(0.24, 0.80, mist + 0.14 * R.y);
+            // Internal backlight scatter gives translucent jewel volume
+            float backLight = pow(clamp(dot(V, -L), 0.0, 1.0), 3.0) * (0.35 + 0.65 * (1.0 - core));
+            float clarityBoost = mix(0.84, 1.16, clamp(uClarity, 0.0, 1.0));
+
+            vec3 tint = mix(uPrimaryColor, uSecondaryColor, 0.52 * smoothstep(0.46, 0.94, mist));
+            vec3 gem = mix(tint * tint * 0.26, tint * 1.16 * clarityBoost, core);
+            gem *= (0.30 + key * 0.52 + fill * 0.26 + 0.38 * abs(R.x) + 0.42 * rim);
+            // Prismatic dispersion shimmer stronger along grazing facets
+            gem += (fire - vec3(mist)) * (0.58 + fresnel * 1.15) * mix(vec3(1.0), tint, 0.25) * clarityBoost;
+            gem += tint * (fault * 0.44 + sparkle * 1.1 + backLight * 0.46 + uEnergy * (0.30 + core * 0.44) + uHeatGlow * 0.55);
+            gem += vec3(1.0, 0.72, 0.28) * smoothstep(0.70, 1.0, fault) * uPalm.x;
+            // Golden Kintsugi mirror veins earned quietly through heavy -> calm transitions
+            float veinPulse = 0.72 + 0.28 * sin(uTime * 1.3 + p.y * 5.0);
+            gem += vec3(1.0, 0.78, 0.36) * kintsugiVein * clamp(uKintsugi, 0.0, 1.0) * (1.15 + uEnergy * 0.65) * veinPulse;
+            gem += softbox * (0.24 + fresnel * 0.92 + 0.22 * mist);
+            gem += vec3(1.0, 0.95, 0.86) * pow(max(0.0, dot(R, L)), 26.0 + uMohs * 7.5);
+            // Secondary warm glint on opposite facet edges
+            gem += mix(uSecondaryColor, vec3(1.0, 0.85, 0.62), 0.45) * pow(max(0.0, dot(R, fillDir)), 18.0) * 0.38;
+
+            float edge = min(vBary.x, min(vBary.y, vBary.z));
+            float glint = 1.0 - smoothstep(0.0, 0.017, edge);
+            gem += mix(tint, vec3(1.0), 0.72) * glint * (0.18 + key * 0.48 + fresnel * 0.85);
+            float contour = 1.0 - smoothstep(0.0, 0.075, abs(vWave));
+            gem += uTomography * (contour * 0.68 + glint * 0.48) * vec3(0.72, 0.94, 1.0);
+            gl_FragColor = vec4(gem, clamp(uOpacity - uTomography * 0.30, 0.35, 1.0));
         }
     """
 

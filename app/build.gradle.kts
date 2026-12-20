@@ -69,6 +69,9 @@ android {
     buildConfig = true
   }
   testOptions { unitTests { isIncludeAndroidResources = true } }
+  androidResources {
+    noCompress += listOf("task", "pcm")
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
