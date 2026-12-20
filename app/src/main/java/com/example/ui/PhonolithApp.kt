@@ -79,7 +79,7 @@ fun PhonolithApp(
     var panel by remember { mutableIntStateOf(0) }
     if(!uiState.ready) return
     if(uiState.intro || panel==1) {
-        Genesis(viewModel,uiState){ panel=0;viewModel.guest() }
+        Genesis(viewModel,uiState){ panel=0; if (viewModel.uiState.value.intro) viewModel.guest() }
         return
     }
     if(panel==2) {

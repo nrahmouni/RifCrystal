@@ -212,7 +212,7 @@ class PalmAccumulator(private val targetFrames: Int = 2) {
         lastFramePoints = palm.points
         if (prev != null && prev.size == palm.points.size) {
             val maxShift = palm.points.indices.maxOf { (palm.points[it] - prev[it]).getDistance() }
-            if (maxShift > 0.28f) return false
+            if (maxShift > 0.28f) { samples.clear(); return false }
         }
         samples.add(palm)
         return true
@@ -297,20 +297,16 @@ private fun HandLandmarker.analyzeDetailed(image: Bitmap): Pair<Palm?, PalmFrame
     } else {
         image.copy(Bitmap.Config.ARGB_8888, false)
     }
-    val shouldRecycleSafe = safeBitmap !== image
+    // MPImage.close recycles its backing bitmap. Keep it alive through pixel sampling.
+    val input = BitmapImageBuilder(safeBitmap).build()
     val w = safeBitmap.width
     val h = safeBitmap.height
 
     val result = try {
-        val input = BitmapImageBuilder(safeBitmap).build()
-        try {
-            detect(input)
-        } finally {
-            input.close()
-        }
+        detect(input)
     } catch (e: Throwable) {
         Log.e(HAND_TAG, "MediaPipe detect failed", e)
-        if (shouldRecycleSafe) safeBitmap.recycle()
+        input.close()
         return null to PalmFrameStatus(cue = "Error al leer la imagen")
     }
 
@@ -392,7 +388,7 @@ private fun HandLandmarker.analyzeDetailed(image: Bitmap): Pair<Palm?, PalmFrame
         val reading = computePalmReading(genes, conf)
         return Palm(relPoints, genes, reading) to PalmFrameStatus(viewPts, "Palma detectada", 0f, reading.confidence)
     } finally {
-        if (shouldRecycleSafe) safeBitmap.recycle()
+        input.close()
     }
 }
 
@@ -439,14 +435,13 @@ fun Scanner(
 
     val accumulator = remember(front) { PalmAccumulator(targetFrames = 2) }
     val latestValidPalm = remember(front) { AtomicReference<Palm?>(null) }
-    val completedRef = remember(front) { AtomicReference(false) }
-    val executor = remember { Executors.newSingleThreadExecutor() }
+    val completedRef = remember(front) { java.util.concurrent.atomic.AtomicBoolean(false) }
+
 
     LaunchedEffect(captureNowSignal) {
         if (captureNowSignal > 0 && !completedRef.get()) {
-            val best = accumulator.fuse() ?: latestValidPalm.get()
-            if (best != null) {
-                completedRef.set(true)
+            val best = latestValidPalm.get()
+            if (best != null && completedRef.compareAndSet(false, true)) {
                 onPalm(best)
             } else {
                 status = status.copy(cue = "Aún no veo la palma · acércala")
@@ -456,6 +451,7 @@ fun Scanner(
     }
 
     DisposableEffect(front, owner) {
+        val executor = Executors.newSingleThreadExecutor()
         val providerFuture = ProcessCameraProvider.getInstance(ctx)
         var active = true
         var modelRef: HandLandmarker? = null
@@ -515,8 +511,7 @@ fun Scanner(
                     }
                     if (accumulator.isReady()) {
                         val fused = accumulator.fuse()
-                        if (fused != null) {
-                            completedRef.set(true)
+                        if (fused != null && completedRef.compareAndSet(false, true)) {
                             ContextCompat.getMainExecutor(ctx).execute {
                                 if (active) onPalm(fused)
                             }
@@ -524,6 +519,8 @@ fun Scanner(
                         }
                     }
                 } else {
+                    latestValidPalm.set(null)
+                    accumulator.reset()
                     nextCue = frameStatus.cue
                 }
                 val prog = accumulator.progress
@@ -539,7 +536,7 @@ fun Scanner(
             } catch (e: Throwable) {
                 Log.w(HAND_TAG, "Frame analysis error: ${e.message}")
             } finally {
-                bitmap.recycle()
+                if (!bitmap.isRecycled) bitmap.recycle()
             }
         }
 
@@ -578,11 +575,9 @@ fun Scanner(
                 runCatching { modelRef?.close() }
                 modelRef = null
             }
+            // Drain the queued close before terminating this camera's worker.
+            executor.shutdown()
         }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose { executor.shutdown() }
     }
 
     Box(modifier = modifier) {

@@ -34,8 +34,10 @@ import java.time.*
 import kotlin.math.*
 
 @Composable fun Page(title:String,body:@Composable ColumnScope.()->Unit) {
+    val scroll = rememberScrollState()
+    LaunchedEffect(title) { scroll.scrollTo(0) }
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xff191126),ObsidianVoid)))
-        .safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
+        .safeDrawingPadding().verticalScroll(scroll).padding(20.dp),
         horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp)) {
         Text("✧    P H O N O L I T H    ✧",color=CopperGold,fontSize=12.sp)
         Text(title,fontFamily=CormorantFontFamily,color=QuartzIvory,fontSize=34.sp,lineHeight=36.sp,textAlign=TextAlign.Center)
@@ -171,13 +173,22 @@ private fun scan(bitmap:Bitmap):String {
             ctx.contentResolver.openOutputStream(uri)!!.use { qr(state.origin!!.code()).compress(Bitmap.CompressFormat.PNG,100,it) }
         } }
     }
-    BackHandler { if (page in 1..3 || page == 5) page = if (page == 5) 4 else 0 else close() }
+    BackHandler {
+        if (!busy) {
+            error = ""
+            when (page) {
+                5 -> page = 4
+                1, 2, 3 -> { city = null; page = 0 }
+                else -> close()
+            }
+        }
+    }
     val pageTitles = listOf("Tu universo interior", "Abre la palma", "Tu cielo natal", "Recupera tu cristal", state.origin?.name.orEmpty(), "Comprobar afinidad")
     var affinityScore by remember { mutableStateOf<Int?>(null) }
     Page(pageTitles.getOrElse(page) { "" }) {
         if (busy) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            Hint("Analizando tu mano…")
+            Hint(when(page) { 2 -> "Creando tu cristal…"; 3 -> "Leyendo el código…"; 4 -> "Guardando…"; else -> "Analizando la palma…" })
         }
         if (error.isNotBlank()) {
             Surface(
@@ -213,7 +224,7 @@ private fun scan(bitmap:Bitmap):String {
                 TextButton(close) { Text("Explorar sin foto") }
             }
             1->{
-                Hint("Mantén la palma abierta frente a la luz o pulsa Capturar.")
+                Hint("Abre la mano y separa los dedos. La captura es automática.")
                 key(front) {
                     Scanner(
                         front = front,
@@ -237,8 +248,8 @@ private fun scan(bitmap:Bitmap):String {
                     Text("Capturar ahora")
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    TextButton({ front = !front }) { Text("Cambiar cámara") }
-                    TextButton({ launchPhotoPicker() }) { Text("Elegir foto") }
+                    TextButton({ captureSignal = 0; front = !front; openCamera(page) }) { Text(if (front) "Usar trasera" else "Usar frontal") }
+                    TextButton({ page = 0; launchPhotoPicker() }) { Text("Elegir foto") }
                 }
                 TextButton({ page = 0; error = "" }) { Text("Volver") }
             }
@@ -253,7 +264,7 @@ private fun scan(bitmap:Bitmap):String {
                     }
                 }
                 Hint("21 puntos · Tus dedos dan forma a cinco torres. Los pliegues dibujan las vetas.")
-                val reading = remember(palm) { palm?.reading ?: computePalmReading(palm!!.genes) }
+                val reading = currentPalm.reading ?: computePalmReading(currentPalm.genes)
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = SlateElevated,
@@ -275,10 +286,13 @@ private fun scan(bitmap:Bitmap):String {
                 Hint("Sin ciudad se usa UTC y el meridiano cero en el ecuador. Sin hora se toma el mediodía.")
                 Button({runTask{
                     val parts=date.trim().split("/").map{it.toInt()}
+                    require(parts.size == 3)
                     val birth=LocalDate.of(parts[2],parts[1],parts[0])
-                    val o=Origin.create(birth,hour.takeIf{it.isNotBlank()}?.let{LocalTime.parse(it.trim())},city,palm!!.genes)
+                    require(!birth.isAfter(LocalDate.now()))
+                    val o=Origin.create(birth,hour.takeIf{it.isNotBlank()}?.let{LocalTime.parse(it.trim())},city,currentPalm.genes)
                     vm.install(o); close()
-                }}){Text("Dar vida a mi cristal")}
+                }}, enabled = !busy){Text("Dar vida a mi cristal")}
+                TextButton({ page = 0; error = ""; city = null }, enabled = !busy) { Text("Volver a leer la mano") }
             }
             3->{
                 Hint("Introduce el código privado GN2 o elige la imagen de tu QR.")
@@ -322,7 +336,7 @@ private fun scan(bitmap:Bitmap):String {
                         }
                     )
                 }
-                TextButton({ front = !front }) { Text("Cambiar cámara") }
+                TextButton({ captureSignal = 0; front = !front; openCamera(page) }) { Text(if (front) "Usar trasera" else "Usar frontal") }
                 TextButton({ page = 4 }) { Text("Cancelar") }
             }
         }

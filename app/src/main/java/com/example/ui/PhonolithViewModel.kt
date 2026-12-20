@@ -134,7 +134,7 @@ data class PhonolithUiState(
     val lastVisitEpochDay: Long? = null,
     val exportingSession: Boolean = false,
     val activePresetId: Int = 1,
-    val autoStartMusic: Boolean = true,
+    val autoStartMusic: Boolean = false,
     // Daily Sanctuary ("Un Día con tu Piedra")
     val activeMoment: CircadianMoment = CircadianMoment.forHour(LocalTime.now().hour),
     val dailyIntention: String = "",

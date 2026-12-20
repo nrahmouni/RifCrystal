@@ -60,7 +60,7 @@ object Music {
     val activeBeatHz = MutableStateFlow(8f)
     val activeDna = MutableStateFlow<StoneDna?>(null)
     val activePresetId = MutableStateFlow(1)
-    val autoStart = MutableStateFlow(true)
+    val autoStart = MutableStateFlow(false)
 
     private var controller: MediaController? = null
     private var session = 0
@@ -68,7 +68,7 @@ object Music {
     var ambient = 0
 
     fun isAutoStartEnabled(context: Context): Boolean =
-        context.getSharedPreferences("sound_sanctuary", 0).getBoolean("auto_start", true)
+        context.getSharedPreferences("sound_sanctuary", 0).getBoolean("auto_start", false)
 
     fun setAutoStart(context: Context, enabled: Boolean) {
         context.getSharedPreferences("sound_sanctuary", 0).edit().putBoolean("auto_start", enabled).apply()
