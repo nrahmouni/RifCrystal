@@ -90,7 +90,8 @@ class CelestialCrystalView(
         dispersionFactor: Float = 1f,
         elevationOffset: Float = 0f,
         orbitSpeedMultiplier: Float = 1f,
-        sevenDayColors: List<Long> = emptyList()
+        sevenDayColors: List<Long> = emptyList(),
+        evolutionStage: Int = -1
     ) {
         activeTool = tool
         if (palette?.first != specimen.primaryAccentArgb || palette?.second != specimen.secondaryAccentArgb) {
@@ -114,7 +115,8 @@ class CelestialCrystalView(
             dispersionFactor = dispersionFactor,
             elevationOffset = elevationOffset,
             orbitSpeedMultiplier = orbitSpeedMultiplier,
-            sevenDayColors = sevenDayColors
+            sevenDayColors = sevenDayColors,
+            evolutionStage = evolutionStage
         )
     }
 
@@ -302,6 +304,8 @@ class CelestialRenderer(
     private val particlePool = ParticleSystemPool(540)
     private var birthTime = 0f
     private var currentSpecimenId = ""
+    private var currentStageOrdinal = -1
+    @Volatile private var pendingStageOrdinal = -1
     @Volatile private var pendingSpecimen: PhonolithSpecimen? = null
     private var crystalMesh: CrystalMeshData? = null
     @Volatile private var pendingShards = emptyList<CrystalShard>()
@@ -394,9 +398,11 @@ class CelestialRenderer(
         dispersionFactor: Float = 1f,
         elevationOffset: Float = 0f,
         orbitSpeedMultiplier: Float = 1f,
-        sevenDayColors: List<Long> = emptyList()
+        sevenDayColors: List<Long> = emptyList(),
+        evolutionStage: Int = -1
     ) {
         pendingSpecimen = specimen
+        pendingStageOrdinal = evolutionStage
         pendingShards = shards
         this.backdropMode = backdropMode
         this.tomography = if (tomography) 1f else 0f
@@ -580,12 +586,14 @@ class CelestialRenderer(
             onFpsUpdate(fps)
         }
 
-        // Swap in new crystal mesh if specimen changed
+        // Swap in new crystal mesh if specimen or evolutionary morphology changed
         val nextSpec = pendingSpecimen
-        if (nextSpec != null && nextSpec.id != currentSpecimenId) {
+        val nextStage = pendingStageOrdinal
+        if (nextSpec != null && (nextSpec.id != currentSpecimenId || nextStage != currentStageOrdinal)) {
             birthTime = simTimeSec
             currentSpecimenId = nextSpec.id
-            crystalMesh = CrystalMeshBuilder.buildSpecimenMesh(nextSpec)
+            currentStageOrdinal = nextStage
+            crystalMesh = CrystalMeshBuilder.buildSpecimenMesh(nextSpec, miniature = false, stageOrdinal = nextStage)
             particlePool.emitBurst(0f, 0f, 0f, primaryColor[0], primaryColor[1], primaryColor[2], 70, 3.2f, 0.36f)
         }
 
@@ -988,6 +996,7 @@ fun CelestialCrystalViewport(
     elevationOffset: Float = 0f,
     orbitSpeedMultiplier: Float = 1f,
     sevenDayColors: List<Long> = emptyList(),
+    evolutionStage: Int = -1,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1049,7 +1058,8 @@ fun CelestialCrystalViewport(
                 dispersionFactor = dispersionFactor,
                 elevationOffset = elevationOffset,
                 orbitSpeedMultiplier = orbitSpeedMultiplier,
-                sevenDayColors = sevenDayColors
+                sevenDayColors = sevenDayColors,
+                evolutionStage = evolutionStage
             )
         },
         modifier = modifier

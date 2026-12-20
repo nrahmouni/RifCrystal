@@ -18,13 +18,23 @@ enum class CrystalSystem(
 
 enum class ChamberBackdrop(
     val label: String,
-    val shaderIndex: Int
+    val shaderIndex: Int,
+    val poeticMood: String = ""
 ) {
-    DEEP_NEBULA("Astralis", 0),
-    SOLAR_CORONA("Ignis", 1),
-    LUNAR_BASALT("Lunaria", 2),
-    ABYSSAL_VOID("Borealis", 3),
-    EDEN("Eden", 4), AQUALIS("Aqualis", 5), AUREA("Aurea", 6), NATIVUS("Nativus", 7)
+    DEEP_NEBULA("Astralis", 0, "Nebulosa estelar"),
+    SOLAR_CORONA("Ignis", 1, "Corona solar"),
+    LUNAR_BASALT("Lunaria", 2, "Basalto lunar"),
+    ABYSSAL_VOID("Borealis", 3, "Aurora polar"),
+    EDEN("Eden", 4, "Helechos de jade"),
+    AQUALIS("Aqualis", 5, "Reflejo marino"),
+    AUREA("Aurea", 6, "Arena dorada"),
+    NATIVUS("Nativus", 7, "Cielo natal"),
+    BASALT_WATER("Basalto y agua", 8, "Espejo mineral con ondas vivas"),
+    SELENITE_GREENHOUSE("Invernadero de selenita", 9, "Rayos tibios y esporas doradas"),
+    DAWN_OBSERVATORY("Observatorio del alba", 10, "Arcos celestes en horizonte ámbar"),
+    OPAL_GROTTO("Gruta de ópalo", 11, "Vetas cian y violeta bioluminiscentes"),
+    CRYSTAL_RAIN("Lluvia de cristal", 12, "Jardín zen bajo gotas serenas"),
+    SILENT_NEBULA("Nebulosa silenciosa", 13, "Descanso OLED con anillos de oro")
 }
 
 @Immutable

@@ -151,8 +151,66 @@ object CelestialShaders {
             } else if(uBackdropMode>5.5 && uBackdropMode<6.5) {
                 float sand=sin(r*105.+f2*6.-uTime*.3);
                 col+=vec3(.76,.44,.13)*(.10+f1*.42+.058*sand);
-            } else if(uBackdropMode>6.5) {
+            } else if(uBackdropMode>6.5 && uBackdropMode<7.5) {
                 col+=vec3(.48,.16,.51)*exp(-abs(p.y-.6*p.x+f1*.2)*7.)*(f2+.19);
+            } else if(uBackdropMode>7.5 && uBackdropMode<8.5) {
+                // 8: Basalt & Water Mirror Chamber with concentric resonance ripples
+                bgBase = vec3(0.012, 0.014, 0.022);
+                col = bgBase + vec3(0.04, 0.05, 0.08) * f1;
+                float pillars = smoothstep(0.65, 0.92, abs(sin(p.x * 11.0 + 0.4))) * smoothstep(-0.18, 0.38, p.y);
+                col = mix(col, vec3(0.032, 0.030, 0.045) + uPrimaryColor * 0.04, pillars * 0.85);
+                if (p.y < -0.14) {
+                    float depth = (-0.14 - p.y);
+                    float wDist = length(vec2(p.x * 0.85, depth * 2.4));
+                    float ripple = sin(wDist * 42.0 - uTime * (1.8 + uEnergy * 3.0)) * exp(-wDist * 2.2);
+                    float spec = smoothstep(0.35, 0.95, f2) * exp(-abs(p.x) * 3.2);
+                    col += (uPrimaryColor * 0.22 + vec3(0.18, 0.26, 0.34) * spec) * (0.45 + 0.55 * ripple * (0.35 + uEnergy));
+                    col += vec3(0.95, 0.80, 0.56) * pow(max(0.0, ripple), 5.0) * (0.12 + uEnergy * 0.25);
+                }
+            } else if(uBackdropMode>8.5 && uBackdropMode<9.5) {
+                // 9: Selenite & Moss Greenhouse with crepuscular rays and golden spores
+                col = vec3(0.020, 0.036, 0.032) + vec3(0.08, 0.24, 0.18) * f1 * 0.8;
+                float beam1 = exp(-abs(p.x * 0.72 + p.y * 0.48 - 0.12 + f1 * 0.1) * 5.6);
+                float beam2 = exp(-abs(p.x * 0.78 + p.y * 0.44 + 0.26 + f2 * 0.12) * 7.2);
+                col += vec3(0.98, 0.84, 0.56) * (beam1 * 0.34 + beam2 * 0.20) * smoothstep(-0.52, 0.52, p.y);
+                float moss = smoothstep(-0.22, -0.52, p.y + 0.05 * sin(p.x * 8.0));
+                col = mix(col, vec3(0.04, 0.14, 0.09) + vec3(0.14, 0.36, 0.22) * f2, moss * 0.75);
+            } else if(uBackdropMode>9.5 && uBackdropMode<10.5) {
+                // 10: Golden Dawn Observatory with rotating brass celestial arcs
+                float horiz = smoothstep(-0.45, 0.45, p.y);
+                col = mix(vec3(0.24, 0.12, 0.08), vec3(0.03, 0.04, 0.11), horiz);
+                col += vec3(0.96, 0.62, 0.26) * exp(-abs(p.y + 0.14) * 5.5) * 0.55;
+                float arcA = abs(length(p - vec2(0.0, -0.06)) - 0.44);
+                float arcB = abs(length(p - vec2(0.0, -0.06)) - 0.62);
+                float dashA = smoothstep(0.008, 0.0, arcA) * (0.5 + 0.5 * sin(atan(p.y + 0.06, p.x) * 6.0 + uTime * 0.12));
+                float dashB = smoothstep(0.006, 0.0, arcB) * (0.35 + 0.65 * sin(atan(p.y + 0.06, p.x) * 4.0 - uTime * 0.08));
+                col += vec3(0.92, 0.72, 0.42) * (dashA * 0.42 + dashB * 0.26);
+            } else if(uBackdropMode>10.5 && uBackdropMode<11.5) {
+                // 11: Bioluminescent Opal Grotto
+                col = vec3(0.015, 0.016, 0.034);
+                float wave1 = sin(p.x * 7.5 + f1 * 4.8 + uTime * 0.22);
+                float wave2 = cos(p.y * 6.5 + f2 * 4.2 - uTime * 0.18);
+                vec3 opal = mix(vec3(0.14, 0.78, 0.86), vec3(0.76, 0.42, 0.96), 0.5 + 0.5 * wave1);
+                opal = mix(opal, vec3(0.96, 0.76, 0.54), pow(max(0.0, wave2), 4.0) * 0.45);
+                col += opal * (0.14 + 0.28 * f2 + 0.16 * uEnergy);
+            } else if(uBackdropMode>11.5 && uBackdropMode<12.5) {
+                // 12: Zen Garden under Crystal Rain
+                col = vec3(0.018, 0.024, 0.036) + vec3(0.08, 0.13, 0.18) * f1 * 0.6;
+                for (int rIdx = 0; rIdx < 3; rIdx++) {
+                    float rf = float(rIdx);
+                    vec2 uvRain = p * vec2(18.0 + rf * 9.0, 2.8 + rf * 1.4) + vec2(rf * 3.7, uTime * (3.2 + rf * 1.5));
+                    float cell = hash21(floor(uvRain));
+                    vec2 gv = fract(uvRain) - 0.5;
+                    float drop = smoothstep(0.045, 0.0, abs(gv.x)) * smoothstep(0.46, 0.0, abs(gv.y)) * step(0.84, cell);
+                    col += vec3(0.68, 0.84, 0.98) * drop * (0.28 - rf * 0.06);
+                }
+                float mistPool = smoothstep(-0.18, -0.50, p.y);
+                col += vec3(0.28, 0.40, 0.54) * mistPool * (0.18 + 0.12 * sin(p.x * 16.0 + uTime));
+            } else if(uBackdropMode>12.5) {
+                // 13: Silent OLED Nebula for deep night & sleep
+                col = vec3(0.004, 0.004, 0.007);
+                float halo = exp(-abs(r - 0.48) * 14.0) * (0.14 + 0.08 * sin(uTime * 0.4));
+                col += vec3(0.82, 0.58, 0.30) * halo + uPrimaryColor * f2 * 0.08 * exp(-r * 2.0);
             }
             if(uBackdropMode>1.5 && uBackdropMode<2.5) {
                 float moon=length(p-vec2(aspect*.274,.26));

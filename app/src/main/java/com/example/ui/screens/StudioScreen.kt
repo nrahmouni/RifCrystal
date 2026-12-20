@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Hardware
 import androidx.compose.material.icons.outlined.Healing
 import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.WaterDrop
 import androidx.compose.material.icons.outlined.Waves
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -127,9 +128,17 @@ fun StudioScreen(
     onOpenMirror: () -> Unit = {},
     onOpenLightCapsule: () -> Unit = {},
     onToggleFavoriteLine: (String) -> Unit = {},
+    onToggleLoopPlay: () -> Unit = {},
+    onToggleLoopRecord: () -> Unit = {},
+    onToggleLoopLayerMute: (com.example.domain.LoopLayer) -> Unit = {},
+    onAddDropToLoop: () -> Unit = {},
+    onSaveLoop: (String) -> Unit = {},
+    onClearLoop: () -> Unit = {},
+    onSelectNatureMode: (com.example.domain.NatureSoundMode) -> Unit = {},
+    onOpenWorlds: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val specimen = state.activeSpecimen ?: return
+    val specimen = state.displaySpecimen ?: state.activeSpecimen ?: return
     val ctx=LocalContext.current
     val playing by Music.playing.collectAsState()
     val accent = Color(specimen.primaryAccentArgb)
@@ -202,47 +211,26 @@ fun StudioScreen(
                 var expanded by remember { mutableStateOf(false) }
                 Box(Modifier.align(Alignment.CenterStart)) {
                     IconButton(onClick = { expanded = true }, modifier = Modifier.testTag("choose_sky")) {
-                        Icon(Icons.Outlined.AutoAwesome, "Cielos y captura", tint = CopperGold,
+                        Icon(Icons.Outlined.AutoAwesome, "Opciones del cristal", tint = CopperGold,
                             modifier = Modifier.size(21.dp))
                     }
                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                        DropdownMenuItem(text = { Text("Mi cristal · QR") }, onClick = { expanded = false; onPanel(1) })
                         DropdownMenuItem(
-                            text = { Text("Espejo vivo", color = CopperGold) },
+                            text = { Text("Fondos y ajustes", color = CopperGold) },
+                            onClick = { expanded = false; onOpenWorlds() }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Mi cristal · Cámara / QR") },
+                            onClick = { expanded = false; onPanel(1) }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Espejo vivo") },
                             onClick = { expanded = false; onOpenMirror() }
                         )
                         DropdownMenuItem(
-                            text = { Text("Conservar luz") },
-                            onClick = { expanded = false; onOpenLightCapsule() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("¿Cómo suena hoy tu luz?") },
-                            onClick = { expanded = false; onOpenArrival() }
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.action_snapshot), color = CopperGold) },
+                            text = { Text(stringResource(R.string.action_snapshot)) },
                             onClick = { expanded = false; onCapture() }
                         )
-                        DropdownMenuItem(
-                            text = { Text("${stringResource(R.string.action_fps_toggle)}: ${if (state.showFps) "Sí" else "No"}") },
-                            onClick = { expanded = false; onToggleFps() }
-                        )
-                        androidx.compose.material3.HorizontalDivider()
-                        ChamberBackdrop.entries.forEach { sky ->
-                            val selected = state.backdrop == sky
-                            DropdownMenuItem(
-                                leadingIcon = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(if (selected) accent else CopperGold.copy(alpha = 0.35f))
-                                    )
-                                },
-                                text = { Text(sky.label, color = if (selected) accent else QuartzIvory) },
-                                onClick = { onBackdrop(sky); expanded = false }
-                            )
-                        }
                     }
                 }
 
@@ -376,6 +364,7 @@ fun StudioScreen(
                     elevationOffset = state.activeEmotion?.elevationOffset ?: 0f,
                     orbitSpeedMultiplier = state.activeEmotion?.orbitSpeedMultiplier ?: 1f,
                     sevenDayColors = if (state.mirrorProfile.totalDays > 0) state.mirrorProfile.lastSevenColors else emptyList(),
+                    evolutionStage = state.evolution.displayStage.ordinal,
                     onFpsUpdate = onFpsUpdate,
                     onStrike = onStrike,
                     onDoubleTapDetonate = onDoubleTapDetonate,
@@ -406,8 +395,6 @@ fun StudioScreen(
                 }
 
                 if(breath!=null) com.example.genesis.Ritual(breath,state.rite,state.thought,onRitualNote)
-                if (breath == null && !state.isCleaved) androidx.compose.material3.TextButton(
-                    onClick={onPanel(1)},modifier=Modifier.align(Alignment.BottomStart)) {Text("✧  Mi cristal",color=CopperGold)}
                 if (breath == null && !state.isCleaved) {
                     Surface(
                         onClick = onToggleBreathing,
@@ -509,22 +496,60 @@ fun StudioScreen(
                         .padding(bottom = 6.dp)
                 )
 
-                // 4. Sleek Telemetry Pill Card (Fundamental / Dureza / Sistema)
-                TelemetryPillCard(
-                    specimen = specimen,
-                    liveHz = state.lastStruckFrequencyHz ?: specimen.fundamentalHz
+                // 4. Calm Stone Care Progress Card (Limpiar / Pulir / Transformar + Nature Voice)
+                CareRitualCard(
+                    care = state.stoneCare,
+                    accent = accent,
+                    onCycleNatureMode = {
+                        val all = com.example.domain.NatureSoundMode.entries
+                        val next = all[(state.stoneCare.natureMode.ordinal + 1) % all.size]
+                        onSelectNatureMode(next)
+                    }
                 )
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    IconButton(onClick={if(state.muted) onToggleMute();Music.toggle(ctx,specimen)}) {
-                        Icon(if(playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,"Reproducir o pausar",tint=accent)
+                var showLooper by remember { mutableStateOf(state.loopPlaying || state.loopRecording) }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { if (state.muted) onToggleMute(); Music.toggle(ctx, specimen) }) {
+                        Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Reproducir o pausar", tint = accent)
                     }
-                    AcousticSpectrumRibbon(state.modeEnergies,state.waveform,state.rmsEnergy,accent,
-                        Modifier.weight(1f).height(32.dp).clickable { onPanel(2) })
-                    IconButton(onClick={onPanel(2)}) { Icon(Icons.Outlined.Tune,"Música y temporizador",tint=CopperGold) }
+                    AcousticSpectrumRibbon(
+                        state.modeEnergies, state.waveform, state.rmsEnergy, accent,
+                        Modifier.weight(1f).height(32.dp).clickable { onPanel(2) }
+                    )
+                    Surface(
+                        onClick = { showLooper = !showLooper },
+                        shape = CircleShape,
+                        color = if (showLooper || state.loopPlaying || state.loopRecording) accent.copy(alpha = 0.22f) else Color.Transparent,
+                        border = BorderStroke(1.dp, if (showLooper) accent.copy(alpha = 0.65f) else HairlineOutline)
+                    ) {
+                        Text(
+                            text = if (state.loopRecording) "● Bucle" else "Bucle",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (showLooper || state.loopPlaying) accent else QuartzIvory.copy(alpha = 0.78f),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                        )
+                    }
+                    IconButton(onClick = { onPanel(2) }) { Icon(Icons.Outlined.Tune, "Sonido y temporizador", tint = CopperGold) }
                 }
+                AnimatedVisibility(visible = showLooper) {
+                    CrystalLoopStrip(
+                        playing = state.loopPlaying,
+                        recording = state.loopRecording,
+                        currentStep = state.loopStep,
+                        eventsCount = state.loopEvents.size,
+                        mutedLayers = state.loopMutedLayers,
+                        accent = accent,
+                        onTogglePlay = onToggleLoopPlay,
+                        onToggleRecord = onToggleLoopRecord,
+                        onToggleMute = onToggleLoopLayerMute,
+                        onAddDrop = onAddDropToLoop,
+                        onSave = { onSaveLoop("Pieza #${state.savedLoops.size + 1}") },
+                        onClear = onClearLoop
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
                 // 6. Three-Segment Mode Switcher (Golpear | Frotar | Fracturar)
                 ModeCapsuleSelector(
                     activeTool = state.activeTool,
@@ -817,7 +842,7 @@ private fun ModeCapsuleSelector(
                 accentColor = accentColor,
                 onClick = { onSelectTool(StudioTool.STRIKE) },
                 icon = { tint ->
-                    Icon(Icons.Outlined.Hardware, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.WaterDrop, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
                 },
                 modifier = Modifier
                     .weight(1f)
@@ -838,7 +863,7 @@ private fun ModeCapsuleSelector(
                 accentColor = accentColor,
                 onClick = { onSelectTool(StudioTool.BOW) },
                 icon = { tint ->
-                    Icon(Icons.Outlined.Waves, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = tint, modifier = Modifier.size(17.dp))
                 },
                 modifier = Modifier
                     .weight(1f)
@@ -859,7 +884,7 @@ private fun ModeCapsuleSelector(
                 accentColor = accentColor,
                 onClick = { onSelectTool(StudioTool.CLEAVE) },
                 icon = { tint ->
-                    FractureBranchIcon(color = tint, modifier = Modifier.size(18.dp))
+                    FractureBranchIcon(color = tint, modifier = Modifier.size(17.dp))
                 },
                 modifier = Modifier
                     .weight(1f)
@@ -904,6 +929,207 @@ private fun ModeSegment(
                 style = MaterialTheme.typography.labelLarge,
                 color = contentColor,
                 maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun CrystalLoopStrip(
+    playing: Boolean,
+    recording: Boolean,
+    currentStep: Int,
+    eventsCount: Int,
+    mutedLayers: Set<com.example.domain.LoopLayer>,
+    accent: Color,
+    onTogglePlay: () -> Unit,
+    onToggleRecord: () -> Unit,
+    onToggleMute: (com.example.domain.LoopLayer) -> Unit,
+    onAddDrop: () -> Unit,
+    onSave: () -> Unit,
+    onClear: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFF121018).copy(alpha = 0.92f),
+        border = BorderStroke(1.dp, if (recording) Color(0xFFE88672) else HairlineOutline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Surface(
+                    onClick = onTogglePlay,
+                    shape = CircleShape,
+                    color = if (playing) accent.copy(alpha = 0.25f) else Color.Transparent,
+                    border = BorderStroke(1.dp, if (playing) accent else HairlineOutline)
+                ) {
+                    Text(
+                        text = if (playing) "❚❚" else "▶",
+                        color = if (playing) accent else QuartzIvory,
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+                Surface(
+                    onClick = onToggleRecord,
+                    shape = CircleShape,
+                    color = if (recording) Color(0xFF5A2020) else Color.Transparent,
+                    border = BorderStroke(1.dp, if (recording) Color(0xFFE88672) else HairlineOutline)
+                ) {
+                    Text(
+                        text = if (recording) "● Graba" else "○ Grabar",
+                        color = if (recording) Color(0xFFFFB2A2) else QuartzIvory.copy(alpha = 0.8f),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+                Surface(
+                    onClick = onAddDrop,
+                    shape = CircleShape,
+                    color = Color.Transparent,
+                    border = BorderStroke(1.dp, HairlineOutline)
+                ) {
+                    Text(
+                        text = "💧 Gota",
+                        color = QuartzIvory.copy(alpha = 0.82f),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                if (eventsCount > 0) {
+                    Text(
+                        text = "Guardar",
+                        color = CopperGold,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onSave)
+                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                    )
+                    Text(
+                        text = "×",
+                        color = QuartzIvory.copy(alpha = 0.55f),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(onClick = onClear)
+                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                    )
+                }
+            }
+            // Subtle 16-step pulse indicator + layer mute dots
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(16) { step ->
+                    val active = playing && step == currentStep
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(if (active) 4.dp else 2.dp)
+                            .background(
+                                if (active) CopperGold else if (step % 4 == 0) accent.copy(alpha = 0.45f) else HairlineOutline,
+                                CircleShape
+                            )
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                com.example.domain.LoopLayer.entries.forEach { layer ->
+                    val muted = layer in mutedLayers
+                    Text(
+                        text = layer.label,
+                        fontSize = 10.sp,
+                        color = if (muted) QuartzIvory.copy(alpha = 0.30f) else Color(layer.tintArgb),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onToggleMute(layer) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CareRitualCard(
+    care: com.example.domain.StoneCareState,
+    accent: Color,
+    onCycleNatureMode: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color(0xFF121016).copy(alpha = 0.90f),
+        border = BorderStroke(1.dp, HairlineOutline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            CareBarItem("Limpiar", care.cleanPct, Color(0xFF7CB8E8), Modifier.weight(1f))
+            CareBarItem("Pulir", care.polishPct, accent, Modifier.weight(1f))
+            CareBarItem("Transformar", care.transformPct, CopperGold, Modifier.weight(1f))
+            Surface(
+                onClick = onCycleNatureMode,
+                shape = CircleShape,
+                color = CopperGold.copy(alpha = 0.12f),
+                border = BorderStroke(1.dp, CopperGold.copy(alpha = 0.35f))
+            ) {
+                Text(
+                    text = care.natureMode.label,
+                    fontSize = 10.sp,
+                    color = CopperGold,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CareBarItem(
+    label: String,
+    pct: Int,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, fontSize = 9.sp, color = QuartzIvory.copy(alpha = 0.72f), maxLines = 1)
+            Text("$pct%", fontSize = 9.sp, color = color, maxLines = 1)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(CircleShape)
+                .background(HairlineOutline)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth((pct / 100f).coerceIn(0f, 1f))
+                    .height(3.dp)
+                    .clip(CircleShape)
+                    .background(color)
             )
         }
     }

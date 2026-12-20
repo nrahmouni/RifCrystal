@@ -6,6 +6,9 @@ import com.example.genesis.*
 import com.example.audio.Music
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Spa
+import androidx.compose.material.icons.outlined.WbTwilight
+import androidx.compose.material.icons.outlined.Park
+import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -52,9 +55,13 @@ import com.example.ui.components.LightCapsuleDialog
 import com.example.ui.components.MirrorArrivalOverlay
 import com.example.ui.components.MirrorPortraitDialog
 import com.example.ui.components.VaultBoxNavIcon
+import com.example.ui.components.WorldCreatorDialog
 import com.example.ui.screens.ForgeScreen
+import com.example.ui.screens.GardenScreen
+import com.example.ui.screens.HoyScreen
 import com.example.ui.screens.StudioScreen
 import com.example.ui.screens.VaultScreen
+import com.example.ui.screens.WorldsHubScreen
 import com.example.ui.theme.AmethystGlow
 import com.example.ui.theme.CopperGold
 import com.example.ui.theme.HairlineOutline
@@ -89,8 +96,8 @@ fun PhonolithApp(
         Music.mix.value=previous.copy(pieces=pieces,muted=if(previous.pieces.size==pieces.size) previous.muted else emptySet())
     }
 
-    BackHandler(enabled = uiState.destination != AppDestination.STUDIO) {
-        viewModel.selectDestination(AppDestination.STUDIO)
+    BackHandler(enabled = uiState.destination != AppDestination.HOY) {
+        viewModel.selectDestination(AppDestination.HOY)
     }
 
     BackHandler(enabled = uiState.breath != null) { viewModel.toggleBreathing() }
@@ -119,11 +126,9 @@ fun PhonolithApp(
                 if (useRail && uiState.breath == null) {
                     NavigationRail(containerColor = ObsidianVoid) {
                         listOf(
-                            AppDestination.STUDIO to R.string.nav_studio,
-                            AppDestination.WORLDS to R.string.nav_worlds,
-                            AppDestination.RITUALS to R.string.nav_rituals,
-                            AppDestination.FORGE to R.string.nav_forge,
-                            AppDestination.VAULT to R.string.nav_vault
+                            AppDestination.HOY to R.string.nav_hoy,
+                            AppDestination.STUDIO to R.string.nav_touch,
+                            AppDestination.GARDEN to R.string.nav_garden
                         ).forEach { (dest, labelRes) ->
                             val selected = uiState.destination == dest
                             val tint = if (selected) AmethystGlow else QuartzIvory.copy(alpha = 0.72f)
@@ -139,7 +144,40 @@ fun PhonolithApp(
                 }
 
                 when (uiState.destination) {
-                    AppDestination.WORLDS -> Worlds(uiState,viewModel)
+                    AppDestination.HOY -> HoyScreen(
+                        state = uiState,
+                        tilt = tilt,
+                        onSelectMoment = viewModel::selectCircadianMoment,
+                        onStartFocus = viewModel::startFocusSession,
+                        onTogglePauseFocus = viewModel::togglePauseFocusSession,
+                        onStopFocus = viewModel::stopFocusSession,
+                        onStartSigh = viewModel::startCyclicSigh,
+                        onSaveIntention = viewModel::saveDailyIntention,
+                        onOpenDestination = viewModel::selectDestination,
+                        onStrike = viewModel::onCrystalStrike,
+                        onOpenArrival = viewModel::reopenArrival,
+                        modifier = Modifier.weight(1f)
+                    )
+                    AppDestination.GARDEN -> GardenScreen(
+                        state = uiState,
+                        onSelectStage = viewModel::selectEvolutionStage,
+                        onSelectSpecies = viewModel::selectNobleSpecies,
+                        onCrystallizeJournal = viewModel::crystallizeJournalGem,
+                        onPlayLoop = { loop -> viewModel.loadSavedLoop(loop); viewModel.selectDestination(AppDestination.STUDIO) },
+                        onDeleteLoop = viewModel::deleteSavedLoop,
+                        onSelectSpecimen = { id -> viewModel.selectSpecimen(id, navigateToStudio = true) },
+                        onDeleteSpecimen = viewModel::deleteSpecimen,
+                        onSetVaultViewMode = viewModel::setVaultViewMode,
+                        onOpenCrystallize = viewModel::openWorldCreator,
+                        modifier = Modifier.weight(1f)
+                    )
+                    AppDestination.WORLDS -> WorldsHubScreen(
+                        state = uiState,
+                        tilt = tilt,
+                        viewModel = viewModel,
+                        onOpenGenesis = { panel = 1 },
+                        modifier = Modifier.weight(1f)
+                    )
                     AppDestination.RITUALS -> Rituals(viewModel)
                     AppDestination.STUDIO -> StudioScreen(
                         onPanel={panel=it},
@@ -164,11 +202,19 @@ fun PhonolithApp(
                         onUndo = viewModel::undo,
                         onToggleFps = viewModel::toggleFps,
                         onFpsUpdate = viewModel::onFpsSample,
-                        onOpenCrystallize = viewModel::openCrystallizeSheet,
+                        onOpenCrystallize = viewModel::openWorldCreator,
                         onOpenArrival = viewModel::reopenArrival,
                         onOpenMirror = viewModel::openMirrorSheet,
                         onOpenLightCapsule = viewModel::openLightCapsule,
                         onToggleFavoriteLine = viewModel::toggleFavoriteLine,
+                        onToggleLoopPlay = viewModel::toggleLoopPlay,
+                        onToggleLoopRecord = viewModel::toggleLoopRecord,
+                        onToggleLoopLayerMute = viewModel::toggleLoopLayerMute,
+                        onAddDropToLoop = viewModel::addDropToLoop,
+                        onSaveLoop = viewModel::saveCurrentLoop,
+                        onClearLoop = viewModel::clearAllLoopEvents,
+                        onSelectNatureMode = viewModel::setNatureSoundMode,
+                        onOpenWorlds = { viewModel.selectDestination(AppDestination.WORLDS) },
                         modifier = Modifier.weight(1f)
                     )
 
@@ -254,6 +300,17 @@ fun PhonolithApp(
                 onDismiss = viewModel::closeMirrorSheet
             )
         }
+        if (uiState.showWorldCreator) {
+            WorldCreatorDialog(
+                initialBackdrop = uiState.backdrop,
+                initialStage = uiState.evolution.displayStage,
+                initialSpecies = uiState.evolution.displaySpecies,
+                initialNatureMode = uiState.stoneCare.natureMode,
+                tilt = tilt,
+                onCreate = viewModel::createCustomWorldStone,
+                onDismiss = viewModel::closeWorldCreator
+            )
+        }
     }
 }
 
@@ -283,38 +340,24 @@ private fun EditorialBottomBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             EditorialNavItem(
+                destination = AppDestination.HOY,
+                label = stringResource(R.string.nav_hoy),
+                selected = current == AppDestination.HOY,
+                onClick = { onSelect(AppDestination.HOY) },
+                modifier = Modifier.weight(1f)
+            )
+            EditorialNavItem(
                 destination = AppDestination.STUDIO,
-                label = stringResource(R.string.nav_studio),
+                label = stringResource(R.string.nav_touch),
                 selected = current == AppDestination.STUDIO,
                 onClick = { onSelect(AppDestination.STUDIO) },
                 modifier = Modifier.weight(1f)
             )
             EditorialNavItem(
-                destination = AppDestination.WORLDS,
-                label = stringResource(R.string.nav_worlds),
-                selected = current == AppDestination.WORLDS,
-                onClick = { onSelect(AppDestination.WORLDS) },
-                modifier = Modifier.weight(1f)
-            )
-            EditorialNavItem(
-                destination = AppDestination.RITUALS,
-                label = stringResource(R.string.nav_rituals),
-                selected = current == AppDestination.RITUALS,
-                onClick = { onSelect(AppDestination.RITUALS) },
-                modifier = Modifier.weight(1f)
-            )
-            EditorialNavItem(
-                destination = AppDestination.FORGE,
-                label = stringResource(R.string.nav_forge),
-                selected = current == AppDestination.FORGE,
-                onClick = { onSelect(AppDestination.FORGE) },
-                modifier = Modifier.weight(1f)
-            )
-            EditorialNavItem(
-                destination = AppDestination.VAULT,
-                label = stringResource(R.string.nav_vault),
-                selected = current == AppDestination.VAULT,
-                onClick = { onSelect(AppDestination.VAULT) },
+                destination = AppDestination.GARDEN,
+                label = stringResource(R.string.nav_garden),
+                selected = current == AppDestination.GARDEN,
+                onClick = { onSelect(AppDestination.GARDEN) },
                 modifier = Modifier.weight(1f)
             )
         }
@@ -359,14 +402,11 @@ private fun EditorialNavItem(
 @Composable
 private fun NavTabIcon(destination: AppDestination, tint: Color) {
     when (destination) {
-        AppDestination.WORLDS -> Icon(Icons.Outlined.Public,null,tint=tint)
-        AppDestination.RITUALS -> Icon(Icons.Outlined.Spa,null,tint=tint)
-        AppDestination.STUDIO -> Icon(
-            imageVector = Icons.Outlined.CameraAlt,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(24.dp)
-        )
+        AppDestination.HOY -> Icon(Icons.Outlined.WbTwilight, null, tint = tint, modifier = Modifier.size(24.dp))
+        AppDestination.STUDIO -> Icon(Icons.Outlined.MusicNote, null, tint = tint, modifier = Modifier.size(24.dp))
+        AppDestination.GARDEN -> Icon(Icons.Outlined.Park, null, tint = tint, modifier = Modifier.size(24.dp))
+        AppDestination.WORLDS -> Icon(Icons.Outlined.Public, null, tint = tint, modifier = Modifier.size(24.dp))
+        AppDestination.RITUALS -> Icon(Icons.Outlined.Spa, null, tint = tint, modifier = Modifier.size(24.dp))
         AppDestination.FORGE -> AnvilNavIcon(
             color = if (tint == AmethystGlow) AmethystGlow else CopperGold.copy(alpha = 0.82f),
             modifier = Modifier.size(24.dp)

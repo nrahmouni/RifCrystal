@@ -29,10 +29,15 @@ class LithophoneAudioEngine {
     private class ResonantVoice {
         var active = false
         var modeIndex = 0
+        var delaySamples = 0
         var freqHz = 440.0
+        var freqEndHz = 440.0
+        var freqGlide = 0.0
         var phase = 0.0
         var phaseInc = 0.0
         var amplitude = 0.0
+        var targetAmplitude = 0.0
+        var attackRemaining = 0
         var decayMultiplier = 0.9998
         var transientNoise = 0.0
         var transientDecay = 0.96
@@ -159,13 +164,123 @@ class LithophoneAudioEngine {
                 val modalWeight = if (i == 0) 1.0 else (mode.amplitude.toDouble() * brightnessBoost)
                 voice.active = true
                 voice.modeIndex = i
+                voice.delaySamples = 0
                 voice.freqHz = freq
+                voice.freqEndHz = freq
+                voice.freqGlide = 0.0
                 voice.phase = 0.0
                 voice.phaseInc = TWO_PI * freq / SAMPLE_RATE
                 voice.amplitude = (0.34 * clampedVel * modalWeight).coerceAtMost(0.45)
+                voice.targetAmplitude = voice.amplitude
+                voice.attackRemaining = 0
                 voice.decayMultiplier = exp(-mode.decayRate.toDouble() / SAMPLE_RATE)
                 voice.transientNoise = if (i < 2) 0.24 * clampedVel * clickFactor else 0.0
                 voice.transientDecay = 0.945 - clickFactor * 0.03
+            }
+        }
+    }
+
+    /** Gentle crystalline water-drop plink synced to the stone's harmonic scale. */
+    fun triggerCleanDrop(modes: List<AcousticMode>, pitchHint: Float) {
+        if (muted || modes.isEmpty()) return
+        val ratios = floatArrayOf(1.0f, 1.125f, 1.25f, 1.5f, 1.667f, 2.0f)
+        val idx = (pitchHint.coerceIn(0f, 0.999f) * ratios.size).toInt()
+        val root = (modes.first().frequencyHz * ratios[idx] * 2.0f).toDouble().coerceIn(320.0, 2200.0)
+        synchronized(voiceLock) {
+            val drop = allocateVoice()
+            drop.active = true
+            drop.modeIndex = 2
+            drop.delaySamples = 0
+            drop.freqHz = root * 0.72
+            drop.freqEndHz = root * 1.44
+            drop.freqGlide = 0.0022
+            drop.phase = 0.0
+            drop.phaseInc = TWO_PI * drop.freqHz / SAMPLE_RATE
+            drop.amplitude = 0.005
+            drop.targetAmplitude = 0.22
+            drop.attackRemaining = 260
+            drop.decayMultiplier = exp(-6.8 / SAMPLE_RATE)
+            drop.transientNoise = 0.025
+            drop.transientDecay = 0.92
+
+            val ripple = allocateVoice()
+            ripple.active = true
+            ripple.modeIndex = 4
+            ripple.delaySamples = 2100
+            ripple.freqHz = (root * 1.5).coerceAtMost(3600.0)
+            ripple.freqEndHz = ripple.freqHz
+            ripple.freqGlide = 0.0
+            ripple.phase = 0.0
+            ripple.phaseInc = TWO_PI * ripple.freqHz / SAMPLE_RATE
+            ripple.amplitude = 0.004
+            ripple.targetAmplitude = 0.11
+            ripple.attackRemaining = 200
+            ripple.decayMultiplier = exp(-3.4 / SAMPLE_RATE)
+            ripple.transientNoise = 0.0
+        }
+    }
+
+    /** Delicate 2-note woodland birdsong chirp that stays soft and peaceful. */
+    fun triggerBirdTrill(baseHint: Float) {
+        if (muted) return
+        val base = 1850.0 + baseHint.coerceIn(0f, 1f) * 1450.0
+        synchronized(voiceLock) {
+            val noteA = allocateVoice()
+            noteA.active = true
+            noteA.modeIndex = 5
+            noteA.delaySamples = 0
+            noteA.freqHz = base * 0.88
+            noteA.freqEndHz = (base * 1.32).coerceAtMost(4800.0)
+            noteA.freqGlide = 0.0014
+            noteA.phase = 0.0
+            noteA.phaseInc = TWO_PI * noteA.freqHz / SAMPLE_RATE
+            noteA.amplitude = 0.002
+            noteA.targetAmplitude = 0.095
+            noteA.attackRemaining = 420
+            noteA.decayMultiplier = exp(-9.5 / SAMPLE_RATE)
+            noteA.transientNoise = 0.008
+            noteA.transientDecay = 0.94
+
+            val noteB = allocateVoice()
+            noteB.active = true
+            noteB.modeIndex = 6
+            noteB.delaySamples = 4900
+            noteB.freqHz = (base * 1.36).coerceAtMost(4900.0)
+            noteB.freqEndHz = (base * 1.04).coerceAtLeast(1500.0)
+            noteB.freqGlide = 0.0018
+            noteB.phase = 0.0
+            noteB.phaseInc = TWO_PI * noteB.freqHz / SAMPLE_RATE
+            noteB.amplitude = 0.002
+            noteB.targetAmplitude = 0.082
+            noteB.attackRemaining = 360
+            noteB.decayMultiplier = exp(-7.2 / SAMPLE_RATE)
+            noteB.transientNoise = 0.006
+            noteB.transientDecay = 0.94
+        }
+    }
+
+    /** Airy wind-chime arpeggio used when transforming or ascending a crystal. */
+    fun triggerTransformChime(modes: List<AcousticMode>) {
+        if (muted || modes.isEmpty()) return
+        val ratios = doubleArrayOf(1.0, 1.25, 1.5, 1.667, 2.0)
+        val root = modes.first().frequencyHz.toDouble().coerceIn(220.0, 620.0)
+        synchronized(voiceLock) {
+            ratios.forEachIndexed { idx, r ->
+                val v = allocateVoice()
+                val f = (root * r).coerceIn(220.0, 4200.0)
+                v.active = true
+                v.modeIndex = idx.coerceAtMost(7)
+                v.delaySamples = idx * 3200
+                v.freqHz = f
+                v.freqEndHz = f
+                v.freqGlide = 0.0
+                v.phase = 0.0
+                v.phaseInc = TWO_PI * f / SAMPLE_RATE
+                v.amplitude = 0.002
+                v.targetAmplitude = 0.14 - idx * 0.015
+                v.attackRemaining = 240
+                v.decayMultiplier = exp(-(1.2 + idx * 0.25) / SAMPLE_RATE)
+                v.transientNoise = 0.0
             }
         }
     }
@@ -180,10 +295,14 @@ class LithophoneAudioEngine {
             val sub = allocateVoice()
             sub.active = true
             sub.modeIndex = 0
+            sub.delaySamples = 0
             sub.freqHz = ((modes.first().frequencyHz * 0.5f).coerceIn(58f, 120f)).toDouble()
+            sub.freqEndHz = sub.freqHz
+            sub.freqGlide = 0.0
             sub.phase = 0.0
             sub.phaseInc = TWO_PI * sub.freqHz / SAMPLE_RATE
             sub.amplitude = 0.42
+            sub.attackRemaining = 0
             sub.decayMultiplier = exp(-1.2 / SAMPLE_RATE)
             sub.transientNoise = 0.35
             sub.transientDecay = 0.97
@@ -194,10 +313,14 @@ class LithophoneAudioEngine {
                 val v = allocateVoice()
                 v.active = true
                 v.modeIndex = i.coerceAtMost(7)
+                v.delaySamples = 0
                 v.freqHz = mode.frequencyHz.toDouble().coerceIn(130.0, 5600.0)
+                v.freqEndHz = v.freqHz
+                v.freqGlide = 0.0
                 v.phase = i * 0.55
                 v.phaseInc = TWO_PI * v.freqHz / SAMPLE_RATE
                 v.amplitude = (0.28 / (1.0 + i * 0.28)).coerceAtMost(0.32)
+                v.attackRemaining = 0
                 v.decayMultiplier = exp(-(0.55 + i * 0.22) / SAMPLE_RATE)
                 v.transientNoise = if (i < 3) 0.14 else 0.0
                 v.transientDecay = 0.95
@@ -231,10 +354,14 @@ class LithophoneAudioEngine {
             val crack = allocateVoice()
             crack.active = true
             crack.modeIndex = 6
+            crack.delaySamples = 0
             crack.freqHz = 2480.0
+            crack.freqEndHz = 2480.0
+            crack.freqGlide = 0.0
             crack.phase = 0.0
             crack.phaseInc = TWO_PI * crack.freqHz / SAMPLE_RATE
             crack.amplitude = 0.26
+            crack.attackRemaining = 0
             crack.decayMultiplier = exp(-18.0 / SAMPLE_RATE)
             crack.transientNoise = 0.52
             crack.transientDecay = 0.968
@@ -245,10 +372,14 @@ class LithophoneAudioEngine {
                 val v = allocateVoice()
                 v.active = true
                 v.modeIndex = (idx + 1).coerceAtMost(7)
+                v.delaySamples = 0
                 v.freqHz = freq.toDouble().coerceIn(140.0, 5200.0)
+                v.freqEndHz = v.freqHz
+                v.freqGlide = 0.0
                 v.phase = 0.0
                 v.phaseInc = TWO_PI * v.freqHz / SAMPLE_RATE
                 v.amplitude = 0.20 / (1.0 + idx * 0.25)
+                v.attackRemaining = 0
                 v.decayMultiplier = exp(-(1.4 + idx * 0.45) / SAMPLE_RATE)
                 v.transientNoise = 0.08
                 v.transientDecay = 0.93
@@ -273,10 +404,14 @@ class LithophoneAudioEngine {
                 val v = allocateVoice()
                 v.active = true
                 v.modeIndex = i
+                v.delaySamples = 0
                 v.freqHz = (mode.frequencyHz * (1.0 + i * 0.004)).coerceIn(130.0, 4800.0)
+                v.freqEndHz = v.freqHz
+                v.freqGlide = 0.0
                 v.phase = i * 0.7
                 v.phaseInc = TWO_PI * v.freqHz / SAMPLE_RATE
                 v.amplitude = 0.22 / (1.0 + i * 0.35)
+                v.attackRemaining = 0
                 v.decayMultiplier = exp(-(0.85 + i * 0.32) / SAMPLE_RATE)
                 v.transientNoise = 0.0
             }
@@ -347,6 +482,14 @@ class LithophoneAudioEngine {
                 synchronized(voiceLock) {
                     for (v in voices) {
                         if (!v.active) continue
+                        if (v.delaySamples > 0) {
+                            v.delaySamples--
+                            continue
+                        }
+                        if (v.freqGlide > 0.0) {
+                            v.freqHz += (v.freqEndHz - v.freqHz) * v.freqGlide
+                            v.phaseInc = TWO_PI * v.freqHz / SAMPLE_RATE
+                        }
                         val osc = sin(v.phase)
                         v.phase += v.phaseInc
                         if (v.phase > TWO_PI) v.phase -= TWO_PI
@@ -356,8 +499,13 @@ class LithophoneAudioEngine {
                             out += nextNoiseSample() * v.transientNoise
                             v.transientNoise *= v.transientDecay
                         }
-                        v.amplitude *= v.decayMultiplier
-                        if (v.amplitude < 0.00025 && v.transientNoise < 0.0005) {
+                        if (v.attackRemaining > 0) {
+                            v.amplitude += (v.targetAmplitude - v.amplitude) / v.attackRemaining.toDouble()
+                            v.attackRemaining--
+                        } else {
+                            v.amplitude *= v.decayMultiplier
+                        }
+                        if (v.attackRemaining == 0 && v.amplitude < 0.00025 && v.transientNoise < 0.0005) {
                             v.active = false
                         } else {
                             val e = v.amplitude.toFloat() * 2.8f

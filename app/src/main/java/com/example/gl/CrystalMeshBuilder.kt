@@ -29,28 +29,64 @@ object CrystalMeshBuilder {
     const val FLOATS_PER_VERTEX = 10
     const val STRIDE_BYTES = FLOATS_PER_VERTEX * 4
 
-    fun buildSpecimenMesh(specimen: PhonolithSpecimen, miniature: Boolean = false): CrystalMeshData {
+    fun buildSpecimenMesh(
+        specimen: PhonolithSpecimen,
+        miniature: Boolean = false,
+        stageOrdinal: Int = -1
+    ): CrystalMeshData {
         // The same phrase and forge recipe should survive re-import under another ID.
         val random = kotlin.random.Random(
             specimen.sourceText.hashCode() xor specimen.forgePressureGpa.hashCode() xor
                 specimen.forgeTempCelsius.hashCode()
         )
-        val verts = ArrayList<Float>(45000)
+        val verts = ArrayList<Float>(52000)
         val title = java.text.Normalizer.normalize(specimen.sourceText.lowercase(), java.text.Normalizer.Form.NFD)
             .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
-        val step="esmeralda" in title || "zafiro" in title
-        val gold=Regex("""\b(oro|dorad[oa])\b""").containsMatchIn(title)
-        if(step || "diamante" in title || "joya" in title || "rubi" in title || gold) {
-            gem(verts,1.19f,0.12f,step,gold)
+        val step = "esmeralda" in title || "zafiro" in title
+        val gold = Regex("""\b(oro|dorad[oa])\b""").containsMatchIn(title)
+        val tau = 2f * PI.toFloat()
+
+        // Explicit evolutionary stages (0..6) override the silhouette while honoring hand genes.
+        if (stageOrdinal in 0..6 && !miniature) {
+            when (stageOrdinal) {
+                0 -> buildSeedStage(verts, specimen, random)
+                2 -> buildCathedralStage(verts, specimen, random)
+                3 -> buildGeodeStage(verts, specimen, random)
+                4 -> {
+                    gem(verts, 1.24f, 0.08f, step = true, gold = gold)
+                    appendGoldRing(verts, 1.48f, 0.032f, 0.08f, tiltX = 1.15f, tiltZ = 0.35f)
+                    return pack(verts)
+                }
+                5 -> buildLotusStage(verts, specimen, random)
+                6 -> buildReliquaryStage(verts, specimen, random, gold)
+                else -> buildDefaultCluster(verts, specimen, random, miniature = false, tau = tau)
+            }
+            if (stageOrdinal != 4) return pack(verts)
+        }
+
+        if (step || "diamante" in title || "joya" in title || "rubi" in title || gold) {
+            gem(verts, 1.19f, 0.12f, step, gold)
             return pack(verts)
         }
+        buildDefaultCluster(verts, specimen, random, miniature, tau)
+        return pack(verts)
+    }
+
+    private fun buildDefaultCluster(
+        verts: MutableList<Float>,
+        specimen: PhonolithSpecimen,
+        random: kotlin.random.Random,
+        miniature: Boolean,
+        tau: Float
+    ) {
+        val title = java.text.Normalizer.normalize(specimen.sourceText.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
         val sides = if ("cuarzo" in title) 6 else if (specimen.crystalSystem == CrystalSystem.CUBIC) 4 else specimen.crystalSystem.vertexCount
         val crown = when (specimen.crystalSystem) {
             CrystalSystem.CUBIC -> 0.045f
             CrystalSystem.TRIGONAL -> 0.22f
             else -> 0.17f + random.nextFloat() * 0.15f
         }
-        val tau = 2f * PI.toFloat()
         fun grow(angle: Float, distance: Float, lean: Float, height: Float, radius: Float) {
             val x = cos(angle)
             val z = sin(angle)
@@ -63,31 +99,188 @@ object CrystalMeshBuilder {
             )
         }
 
-        // A broad central prism, an asymmetric fan, and two generations of small druzy tips.
-        if (specimen.genes.size==11) {
-            gem(verts,0.81f,-0.73f,false,false)
-            for(i in 0..4) {
-                val finger=specimen.genes[i]/255f
-                val spread=specimen.genes[5]/255f
-                val side=i-2
-                val angle=if(side<0) 3.14f+side*0.26f else side*0.27f
-                grow(angle, abs(side)*0.27f, abs(side)*(0.12f+spread*0.18f),
-                    1.10f+finger*0.88f+0.28f*(1f-abs(side)*0.5f),0.23f+finger*0.13f)
+        if (specimen.genes.size == 11) {
+            gem(verts, 0.81f, -0.73f, false, false)
+            for (i in 0..4) {
+                val finger = specimen.genes[i] / 255f
+                val spread = specimen.genes[5] / 255f
+                val side = i - 2
+                val angle = if (side < 0) 3.14f + side * 0.26f else side * 0.27f
+                grow(
+                    angle, abs(side) * 0.27f, abs(side) * (0.12f + spread * 0.18f),
+                    1.10f + finger * 0.88f + 0.28f * (1f - abs(side) * 0.5f), 0.23f + finger * 0.13f
+                )
             }
         } else {
-        grow(3.35f, 0.11f, 0.12f, 2.19f, 0.39f + random.nextFloat() * 0.08f)
-        for (i in 0..6) {
-            val angle = tau * i / 7f + random.nextFloat() * 0.32f
-            val h = 1.03f + random.nextFloat() * 0.63f - sin(angle) * 0.24f
-            grow(angle, 0.49f, 0.24f + random.nextFloat() * 0.39f, h, h * 0.19f)
-        }
+            grow(3.35f, 0.11f, 0.12f, 2.19f, 0.39f + random.nextFloat() * 0.08f)
+            for (i in 0..6) {
+                val angle = tau * i / 7f + random.nextFloat() * 0.32f
+                val h = 1.03f + random.nextFloat() * 0.63f - sin(angle) * 0.24f
+                grow(angle, 0.49f, 0.24f + random.nextFloat() * 0.39f, h, h * 0.19f)
+            }
         }
         repeat(if (miniature) 0 else 39) {
             val h = 0.22f + random.nextFloat() * 0.55f
-            grow(random.nextFloat() * tau, 0.54f + random.nextFloat() * 0.38f,
-                random.nextFloat() * 0.82f, h, h * 0.24f)
+            grow(
+                random.nextFloat() * tau, 0.54f + random.nextFloat() * 0.38f,
+                random.nextFloat() * 0.82f, h, h * 0.24f
+            )
         }
+        appendBasaltPlinth(verts, random, miniature, tau)
+    }
 
+    private fun buildSeedStage(verts: MutableList<Float>, specimen: PhonolithSpecimen, random: kotlin.random.Random) {
+        val tau = 2f * PI.toFloat()
+        val handBias = if (specimen.genes.size == 11) specimen.genes[2] / 255f else 0.5f
+        val sides = 6
+        appendCrystalSpire(
+            verts, sides, 0.52f + handBias * 0.14f, 0.52f, 1.06f,
+            0f, -0.10f, 0f, 0.08f, -0.06f, specimen.mohsHardness, random.nextFloat() * tau, 0.05f
+        )
+        // Two humble companion crystals
+        appendCrystalSpire(
+            verts, sides, 0.24f, 0.30f, 0.62f,
+            0.38f, -0.42f, 0.18f, 0.24f, -0.28f, specimen.mohsHardness, 0.6f, 0.18f
+        )
+        appendCrystalSpire(
+            verts, sides, 0.20f, 0.25f, 0.54f,
+            -0.36f, -0.48f, -0.16f, -0.18f, 0.32f, specimen.mohsHardness, 1.9f, 0.22f
+        )
+        appendBasaltPlinth(verts, random, miniature = false, tau = tau)
+    }
+
+    private fun buildCathedralStage(verts: MutableList<Float>, specimen: PhonolithSpecimen, random: kotlin.random.Random) {
+        val tau = 2f * PI.toFloat()
+        // Tall doubly-terminated sovereign spire flanked by cathedral needles
+        appendCrystalSpire(verts, 6, 0.36f, 0.88f, 1.44f, 0f, 0.04f, 0f, 0.03f, -0.02f, specimen.mohsHardness + 0.6f, 0.2f, 0.0f)
+        for (i in 0 until 6) {
+            val a = tau * i / 6f + 0.18f
+            val g = if (specimen.genes.size == 11) specimen.genes[i % 5] / 255f else 0.55f
+            val h = 0.84f + g * 0.48f
+            appendCrystalSpire(
+                verts, 6, 0.15f + g * 0.06f, h * 0.48f, h * 0.90f,
+                cos(a) * 0.44f, -0.34f + g * 0.10f, sin(a) * 0.44f,
+                sin(a) * 0.18f, -cos(a) * 0.18f, specimen.mohsHardness, a, 0.14f + i * 0.04f
+            )
+        }
+        appendGoldRing(verts, 0.98f, 0.024f, -0.58f, tiltX = 0.04f, tiltZ = 0f)
+        appendBasaltPlinth(verts, random, miniature = false, tau = tau)
+    }
+
+    private fun buildGeodeStage(verts: MutableList<Float>, specimen: PhonolithSpecimen, random: kotlin.random.Random) {
+        val tau = 2f * PI.toFloat()
+        // Outer crescent basalt shell opening toward the viewer
+        val shellCount = 14
+        for (i in 0 until shellCount) {
+            val a = -0.35f + (i.toFloat() / (shellCount - 1)) * (PI.toFloat() * 1.42f)
+            val rad = 0.86f
+            val h = 0.62f + 0.36f * sin(i * 0.45f)
+            appendCrystalSpire(
+                verts, 5, 0.24f, h * 0.42f, h * 0.72f,
+                cos(a) * rad, -0.18f + (i % 3) * 0.12f, sin(a) * rad * 0.75f - 0.18f,
+                sin(a) * 0.22f, -cos(a) * 0.22f, 5.2f, a, -0.5f // basaltic rim
+            )
+        }
+        // Gleaming inner cavity crystals pointing inward/upward
+        repeat(22) { i ->
+            val a = (i * 2.3999f)
+            val r = 0.12f + (i / 22f) * 0.48f
+            val h = 0.34f + random.nextFloat() * 0.46f
+            appendCrystalSpire(
+                verts, 6, 0.12f + random.nextFloat() * 0.08f, h * 0.40f, h * 0.85f,
+                cos(a) * r, -0.40f + (1f - r) * 0.32f, sin(a) * r * 0.65f,
+                -sin(a) * 0.38f, cos(a) * 0.38f, specimen.mohsHardness + 0.8f, a, 0.06f + r * 0.35f
+            )
+        }
+        gem(verts, 0.48f, 0.02f, step = false, gold = false)
+        appendBasaltPlinth(verts, random, miniature = false, tau = tau)
+    }
+
+    private fun buildLotusStage(verts: MutableList<Float>, specimen: PhonolithSpecimen, random: kotlin.random.Random) {
+        val tau = 2f * PI.toFloat()
+        // Golden-angle selenite lotus crown (mid-range fractal fluency D ~ 1.3-1.5)
+        gem(verts, 0.56f, 0.14f, step = false, gold = false)
+        val rings = listOf(8 to 0.38f, 12 to 0.62f, 16 to 0.86f)
+        rings.forEachIndexed { rIdx, (count, dist) ->
+            for (i in 0 until count) {
+                val a = tau * i / count + rIdx * 0.39f
+                val lean = 0.42f + rIdx * 0.30f
+                val h = 0.78f - rIdx * 0.12f + (if (i % 2 == 0) 0.10f else 0f)
+                appendCrystalSpire(
+                    verts, 6, 0.13f - rIdx * 0.02f, h * 0.44f, h * 0.90f,
+                    cos(a) * dist * 0.62f, -0.18f - rIdx * 0.12f, sin(a) * dist * 0.62f,
+                    sin(a) * lean, -cos(a) * lean, specimen.mohsHardness + 0.5f, a, rIdx * 0.16f + (i / count.toFloat()) * 0.14f
+                )
+            }
+        }
+        appendGoldRing(verts, 1.02f, 0.020f, -0.46f, tiltX = 0.08f, tiltZ = 0f)
+    }
+
+    private fun buildReliquaryStage(
+        verts: MutableList<Float>,
+        specimen: PhonolithSpecimen,
+        random: kotlin.random.Random,
+        gold: Boolean
+    ) {
+        val tau = 2f * PI.toFloat()
+        // Floating sovereign diamond prism surrounded by 3 brushed-gold gimbal rings + satellite shards
+        gem(verts, 0.86f, 0.05f, step = true, gold = gold)
+        appendCrystalSpire(verts, 6, 0.24f, 0.48f, 1.15f, 0f, 0.18f, 0f, 0f, 0f, specimen.mohsHardness + 1f, 0.1f, 0.02f)
+        appendCrystalSpire(verts, 6, 0.24f, 0.44f, 1.02f, 0f, -0.18f, 0f, PI.toFloat(), 0f, specimen.mohsHardness + 1f, 0.1f, 0.02f)
+        for (i in 0 until 6) {
+            val a = tau * i / 6f
+            appendCrystalSpire(
+                verts, 6, 0.11f, 0.22f, 0.48f,
+                cos(a) * 1.12f, sin(a * 2f) * 0.18f, sin(a) * 1.12f,
+                sin(a) * 0.26f, -cos(a) * 0.26f, specimen.mohsHardness, a, 0.22f + i * 0.05f
+            )
+        }
+        appendGoldRing(verts, 1.24f, 0.026f, 0.05f, tiltX = 0.55f, tiltZ = 0.35f)
+        appendGoldRing(verts, 1.44f, 0.022f, 0.05f, tiltX = 1.18f, tiltZ = -0.45f)
+        appendGoldRing(verts, 1.62f, 0.018f, 0.05f, tiltX = 1.52f, tiltZ = 0.12f)
+        random.nextFloat() // consume deterministic seed parity
+    }
+
+    private fun appendGoldRing(
+        out: MutableList<Float>,
+        radius: Float,
+        thickness: Float,
+        centerY: Float,
+        tiltX: Float,
+        tiltZ: Float,
+        segments: Int = 36
+    ) {
+        val tau = 2f * PI.toFloat()
+        val sides = 6
+        fun ringPt(theta: Float, phi: Float): FloatArray {
+            val cr = radius + cos(phi) * thickness
+            val lx = cos(theta) * cr
+            val ly = sin(phi) * thickness
+            val lz = sin(theta) * cr
+            return transformPoint(lx, ly, lz, tiltX, tiltZ, 0f, centerY, 0f)
+        }
+        for (i in 0 until segments) {
+            val t0 = tau * i / segments
+            val t1 = tau * (i + 1) / segments
+            for (j in 0 until sides) {
+                val p0 = tau * j / sides
+                val p1 = tau * (j + 1) / sides
+                val a = ringPt(t0, p0)
+                val b = ringPt(t1, p0)
+                val c = ringPt(t1, p1)
+                val d = ringPt(t0, p1)
+                emitTriangle(out, a, b, c, -3f)
+                emitTriangle(out, a, c, d, -3f)
+            }
+        }
+    }
+
+    private fun appendBasaltPlinth(
+        verts: MutableList<Float>,
+        random: kotlin.random.Random,
+        miniature: Boolean,
+        tau: Float
+    ) {
         // Closed, irregular basalt plinth. Negative growth index selects volcanic glass.
         val n = if (miniature) 8 else 39
         val radii = floatArrayOf(0.5f, 0.84f, 1.03f, 1.07f, 0.88f, 0.6f)
@@ -101,17 +294,15 @@ object CrystalMeshBuilder {
         }
         for (i in 0 until n) {
             val k = (i + 1) % n
-            emitTriangle(verts, floatArrayOf(0f,-0.56f,0f), rings.first()[k], rings.first()[i], -1f)
+            emitTriangle(verts, floatArrayOf(0f, -0.56f, 0f), rings.first()[k], rings.first()[i], -1f)
             for (j in 1 until rings.size) {
                 val a = rings[j - 1]
                 val b = rings[j]
                 emitTriangle(verts, a[i], a[k], b[i], -1f)
                 emitTriangle(verts, b[i], a[k], b[k], -1f)
             }
-            emitTriangle(verts, floatArrayOf(0f,-1.18f,0f), rings.last()[i], rings.last()[k], -1f)
+            emitTriangle(verts, floatArrayOf(0f, -1.18f, 0f), rings.last()[i], rings.last()[k], -1f)
         }
-
-        return pack(verts)
     }
 
     // Crown, girdle and pavilion. Adjacent rings share their true 3D seam vertices.

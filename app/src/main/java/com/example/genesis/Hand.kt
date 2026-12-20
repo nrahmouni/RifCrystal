@@ -54,9 +54,12 @@ import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.QuartzIvory
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
+import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
 import java.io.ByteArrayInputStream
-import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
@@ -191,7 +194,7 @@ fun computeAffinity(genesA: List<Int>, genesB: List<Int>): Int {
  * Collects multiple clean palm captures and fuses them using trimmed-median aggregation
  * so micro-shadows or slight motion jitter cancel out cleanly.
  */
-class PalmAccumulator(private val targetFrames: Int = 4) {
+class PalmAccumulator(private val targetFrames: Int = 2) {
     private val samples = mutableListOf<Palm>()
     private var lastFramePoints: List<Offset>? = null
 
@@ -242,31 +245,40 @@ class PalmAccumulator(private val targetFrames: Int = 4) {
 }
 
 /**
- * Creates MediaPipe HandLandmarker directly from the uncompressed asset,
- * with an automatic copy-to-filesDir fallback if AssetManager ever refuses direct openFd.
+ * Creates MediaPipe HandLandmarker from the uncompressed asset, with a reliable
+ * DirectByteBuffer fallback that works across split APKs and strict AssetManager OEMs.
  */
 fun handModel(context: Context): HandLandmarker {
     fun build(base: BaseOptions): HandLandmarker = HandLandmarker.createFromOptions(
         context,
         HandLandmarker.HandLandmarkerOptions.builder()
             .setBaseOptions(base)
+            .setRunningMode(RunningMode.IMAGE)
             .setNumHands(1)
-            .setMinHandDetectionConfidence(0.45f)
-            .setMinHandPresenceConfidence(0.45f)
-            .setMinTrackingConfidence(0.45f)
+            .setMinHandDetectionConfidence(0.35f)
+            .setMinHandPresenceConfidence(0.35f)
+            .setMinTrackingConfidence(0.35f)
             .build()
     )
     return try {
-        build(BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build())
+        build(
+            BaseOptions.builder()
+                .setDelegate(Delegate.CPU)
+                .setModelAssetPath("hand_landmarker.task")
+                .build()
+        )
     } catch (e: Throwable) {
-        Log.w(HAND_TAG, "Asset path load failed, trying cached file fallback: ${e.message}")
-        val cached = File(context.filesDir, "hand_landmarker.task")
-        if (!cached.exists() || cached.length() < 1_000_000L) {
-            context.assets.open("hand_landmarker.task").use { input ->
-                cached.outputStream().use { output -> input.copyTo(output) }
-            }
-        }
-        build(BaseOptions.builder().setModelAssetPath(cached.absolutePath).build())
+        Log.w(HAND_TAG, "Asset path load failed, trying DirectByteBuffer fallback: ${e.message}")
+        val bytes = context.assets.open("hand_landmarker.task").use { it.readBytes() }
+        val buffer = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
+        buffer.put(bytes)
+        buffer.rewind()
+        build(
+            BaseOptions.builder()
+                .setDelegate(Delegate.CPU)
+                .setModelAssetBuffer(buffer)
+                .build()
+        )
     }
 }
 
@@ -312,9 +324,9 @@ private fun HandLandmarker.analyzeDetailed(image: Bitmap): Pair<Palm?, PalmFrame
         fun length(i: Int, j: Int) = (p[i] - p[j]).getDistance()
         val width = length(5, 17)
         val minDim = min(w, h).toFloat().coerceAtLeast(1f)
-        if (width < minDim * 0.09f) return null to PalmFrameStatus(viewPts, "Acerca la mano")
-        if (width > minDim * 0.92f) return null to PalmFrameStatus(viewPts, "Aleja un poco la mano")
-        if (length(0, 9) < width * 0.42f) return null to PalmFrameStatus(viewPts, "Endereza la palma")
+        if (width < minDim * 0.07f) return null to PalmFrameStatus(viewPts, "Acerca la mano")
+        if (width > minDim * 0.94f) return null to PalmFrameStatus(viewPts, "Aleja un poco la mano")
+        if (length(0, 9) < width * 0.40f) return null to PalmFrameStatus(viewPts, "Endereza la palma")
 
         val tips = listOf(4, 8, 12, 16, 20)
         if (tips.drop(1).count { length(0, it) > length(0, it - 2) } < 2) {
@@ -339,7 +351,7 @@ private fun HandLandmarker.analyzeDetailed(image: Bitmap): Pair<Palm?, PalmFrame
             }
         }
         val palmLum = if (palmLumCount > 0) palmLumSum / palmLumCount else 128f
-        if (palmLum < 18f) return null to PalmFrameStatus(viewPts, "Más luz sobre la palma")
+        if (palmLum < 10f) return null to PalmFrameStatus(viewPts, "Más luz sobre la palma")
 
         fun quant(f: Float) = (255f * f).roundToInt().coerceIn(0, 255)
         val genes = tips.map { tip ->
@@ -410,7 +422,7 @@ fun Scanner(
     modifier: Modifier,
     captureNowSignal: Int = 0,
     onPalm: (Palm) -> Unit,
-    onFailure: () -> Unit,
+    onFailure: (String) -> Unit,
     onCue: (String) -> Unit = {}
 ) {
     val ctx = LocalContext.current
@@ -425,7 +437,7 @@ fun Scanner(
     var progress by remember(front) { mutableFloatStateOf(0f) }
     var confidence by remember(front) { mutableIntStateOf(0) }
 
-    val accumulator = remember(front) { PalmAccumulator(targetFrames = 4) }
+    val accumulator = remember(front) { PalmAccumulator(targetFrames = 2) }
     val latestValidPalm = remember(front) { AtomicReference<Palm?>(null) }
     val completedRef = remember(front) { AtomicReference(false) }
     val executor = remember { Executors.newSingleThreadExecutor() }
@@ -449,20 +461,23 @@ fun Scanner(
         var modelRef: HandLandmarker? = null
 
         val stream = Preview.Builder().build().apply { surfaceProvider = preview.surfaceProvider }
+        // Default YUV_420_888 works reliably on all Android OEMs; CameraX 1.5 toBitmap() converts cleanly.
         val analysis = ImageAnalysis.Builder()
-            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
 
         // Load MediaPipe off the main thread so the UI never freezes or throws prematurely
         executor.execute {
             if (!active) return@execute
-            val loaded = runCatching { handModel(ctx) }
-                .onFailure { Log.e(HAND_TAG, "Failed to initialize HandLandmarker", it) }
-                .getOrNull()
+            val result = runCatching { handModel(ctx) }
+            val loaded = result.getOrNull()
             if (loaded == null) {
+                val err = result.exceptionOrNull()
+                Log.e(HAND_TAG, "Failed to initialize HandLandmarker", err)
                 ContextCompat.getMainExecutor(ctx).execute {
-                    if (active) onFailure()
+                    if (active) {
+                        onFailure("No se pudo iniciar el lector de mano en este dispositivo. Puedes elegir una foto de la galería.")
+                    }
                 }
                 return@execute
             }
@@ -494,7 +509,7 @@ fun Scanner(
                     latestValidPalm.set(palm)
                     val accepted = accumulator.add(palm)
                     nextCue = if (accepted) {
-                        "Quieto · ${accumulator.count}/4"
+                        "Quieto · ${accumulator.count}/2"
                     } else {
                         "Quieto un instante"
                     }
@@ -533,11 +548,22 @@ fun Scanner(
                 runCatching {
                     val provider = providerFuture.get()
                     provider.unbindAll()
-                    val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                    val preferred = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                    val fallback = if (front) CameraSelector.DEFAULT_BACK_CAMERA else CameraSelector.DEFAULT_FRONT_CAMERA
+                    val selector = when {
+                        provider.hasCamera(preferred) -> preferred
+                        provider.hasCamera(fallback) -> fallback
+                        else -> error("Este dispositivo no tiene una cámara disponible.")
+                    }
                     provider.bindToLifecycle(owner, selector, stream, analysis)
-                }.onFailure {
-                    Log.e(HAND_TAG, "Camera bind failed", it)
-                    onFailure()
+                }.onFailure { err ->
+                    Log.e(HAND_TAG, "Camera bind failed", err)
+                    val msg = if (err is SecurityException) {
+                        "Permiso de cámara denegado. Actívalo en Ajustes o elige una foto."
+                    } else {
+                        "No se pudo abrir la cámara. Prueba con una foto de la galería."
+                    }
+                    onFailure(msg)
                 }
             }
         }, ContextCompat.getMainExecutor(ctx))

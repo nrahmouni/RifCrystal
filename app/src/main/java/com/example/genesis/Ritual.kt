@@ -183,19 +183,41 @@ fun Ritual(b: Breath, rite: Rite, thought: String, note: (Int) -> Unit) {
                 val dimAlpha = min(0.84f, 0.45f + t / 18f)
                 drawRect(ObsidianVoid.copy(alpha = dimAlpha))
                 val coreRadius = r * (0.58f + b.amplitude * 0.46f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFFFFD89B).copy(alpha = 0.38f + b.amplitude * 0.24f),
+                                CopperGold.copy(alpha = 0.22f + b.amplitude * 0.14f),
+                                Color.Transparent
+                            ),
+                            center = center,
+                            radius = coreRadius
+                        ),
+                        radius = coreRadius,
+                        center = center
+                    )
+                }
+            Rite.SIGH -> {
+                val outerR = r * (0.64f + b.amplitude * 0.38f)
+                val innerR = r * (0.42f + b.amplitude * 0.22f)
+                val accentColor = if (b.secondSip) QuartzIvory else CopperGold
+                drawCircle(
+                    color = accentColor.copy(alpha = if (b.inhale) 0.72f else 0.38f),
+                    radius = outerR,
+                    style = Stroke(if (b.secondSip) 4.dp.toPx() else 2.dp.toPx())
+                )
                 drawCircle(
                     brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFFFFD89B).copy(alpha = 0.38f + b.amplitude * 0.24f),
-                            CopperGold.copy(alpha = 0.22f + b.amplitude * 0.14f),
-                            Color.Transparent
-                        ),
+                        colors = listOf(accentColor.copy(alpha = 0.28f + b.amplitude * 0.22f), Color.Transparent),
                         center = center,
-                        radius = coreRadius
+                        radius = innerR
                     ),
-                    radius = coreRadius,
+                    radius = innerR,
                     center = center
                 )
+                if (b.secondSip) {
+                    drawCircle(QuartzIvory.copy(alpha = 0.85f), outerR * 1.07f, style = Stroke(1.5.dp.toPx()))
+                }
             }
         }
     }

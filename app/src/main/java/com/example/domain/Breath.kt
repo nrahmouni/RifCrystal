@@ -15,23 +15,47 @@ enum class Rite(val label:String,val hint:String,val world:ChamberBackdrop) {
     RAIN("Lluvia de amatista","Escucha las gotas que encienden tu cristal.",ChamberBackdrop.AQUALIS),
     NIGHT("Santuario del sueño","Deja que la escena se oscurezca con la música.",ChamberBackdrop.LUNAR_BASALT),
     ANCHOR("Anclaje 5·4·3·2·1","Cinco puntos de luz al compás del aire.",ChamberBackdrop.ABYSSAL_VOID),
-    LANTERN("Farol de calma","Una sola luz tibia en la quietud.",ChamberBackdrop.LUNAR_BASALT)
+    LANTERN("Farol de calma","Una sola luz tibia en la quietud.",ChamberBackdrop.LUNAR_BASALT),
+    SIGH("Suspiro cíclico","Doble inhalación suave y exhalación larga para bajar el pulso.",ChamberBackdrop.DAWN_OBSERVATORY)
 }
 
-data class Breath(val elapsedMs: Long,val duration:Long=DURATION,val rise:Int=4000,val fall:Int=6000) {
-    val cycle = (elapsedMs / (rise+fall)).toInt()
-    private val phase = elapsedMs % (rise+fall)
+data class Breath(
+    val elapsedMs: Long,
+    val duration: Long = DURATION,
+    val rise: Int = 4000,
+    val fall: Int = 6000,
+    val twoStageInhale: Boolean = false
+) {
+    val cycle = (elapsedMs / (rise + fall)).toInt()
+    private val phase = elapsedMs % (rise + fall)
     val inhale = phase < rise
-    val remaining = duration / 1000 - elapsedMs / 1000
+    val remaining = (duration / 1000 - elapsedMs / 1000).coerceAtLeast(0L)
+    val secondSip: Boolean get() = twoStageInhale && inhale && phase >= (rise * 0.62f)
     val amplitude: Float
         get() {
-            val t = if (inhale) phase / rise.toDouble() else (rise+fall-phase) / fall.toDouble()
-            return (0.5 - 0.5 * cos(PI * t)).toFloat()
+            if (!twoStageInhale) {
+                val t = if (inhale) phase / rise.toDouble() else (rise + fall - phase) / fall.toDouble()
+                return (0.5 - 0.5 * cos(PI * t)).toFloat()
+            }
+            // Physiological / Cyclic Sigh (Balban et al., 2023): inhale to ~72%, short top-up to 100%, slow exhale.
+            return if (inhale) {
+                val u = phase.toFloat() / rise.toFloat().coerceAtLeast(1f)
+                if (u < 0.60f) {
+                    val v = (u / 0.60f).toDouble()
+                    (0.72 * (0.5 - 0.5 * cos(PI * v))).toFloat()
+                } else {
+                    val v = ((u - 0.60f) / 0.40f).toDouble()
+                    (0.72 + 0.28 * (0.5 - 0.5 * cos(PI * v))).toFloat()
+                }
+            } else {
+                val v = ((rise + fall - phase).toDouble() / fall.toDouble().coerceAtLeast(1.0))
+                (0.5 - 0.5 * cos(PI * v)).toFloat()
+            }
         }
 
     // Just intervals over the specimen's fundamental, returning home on the final release.
     val pitch: Float
-        get() = if (inhale) rising[cycle%6] else falling[cycle%6]
+        get() = if (inhale) rising[cycle % 6] else falling[cycle % 6]
 
     companion object {
         const val DURATION = 60000L

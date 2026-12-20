@@ -1,10 +1,15 @@
 package com.example.genesis
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.*
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.*
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -79,13 +84,38 @@ private fun scan(bitmap:Bitmap):String {
     var city by remember { mutableStateOf<City?>(null) }
     var busy by remember { mutableStateOf(false) }
     var captureSignal by remember { mutableIntStateOf(0) }
+    var pendingCameraPage by remember { mutableIntStateOf(1) }
+    var cameraDenied by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(RequestPermission()) { granted ->
         if (granted) {
+            cameraDenied = false
             error = ""
             captureSignal = 0
-            page = 1
+            page = pendingCameraPage
         } else {
-            error = "Puedes elegir una foto sin dar permiso a la cámara."
+            cameraDenied = true
+            error = "Activa el permiso de cámara en Ajustes o elige una foto de tu galería."
+        }
+    }
+    fun openCamera(targetPage: Int) {
+        val hasPerm = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) {
+            cameraDenied = false
+            error = ""
+            captureSignal = 0
+            page = targetPage
+        } else {
+            pendingCameraPage = targetPage
+            permission.launch(Manifest.permission.CAMERA)
+        }
+    }
+    fun openAppSettings() {
+        runCatching {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", ctx.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
         }
     }
     fun runTask(action: suspend () -> Unit) {
@@ -164,6 +194,11 @@ private fun scan(bitmap:Bitmap):String {
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 )
             }
+            if (cameraDenied) {
+                TextButton(onClick = { openAppSettings() }) {
+                    Text("Abrir ajustes de cámara", color = CopperGold)
+                }
+            }
         }
         when(page) {
             0->{
@@ -172,10 +207,10 @@ private fun scan(bitmap:Bitmap):String {
                 MiniCrystalCanvas(state.specimens.first(),Modifier.size(224.dp),angle)
                 Hint("De las líneas de tu mano y el cielo de tu nacimiento surge una joya que canta. Tócala, divídela o respira con ella.")
                 Hint("Lectura simbólica · La foto se procesa en el móvil y no se guarda.")
-                Button({permission.launch(android.Manifest.permission.CAMERA)},Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Crear con la cámara")}
-                OutlinedButton({launchPhotoPicker()},Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("Elegir foto de mi mano")}
-                TextButton({page=3;error=""}){Text("Recuperar mi cristal")}
-                TextButton(close){Text("Explorar sin foto")}
+                Button({ openCamera(1) }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Crear con la cámara") }
+                OutlinedButton({ launchPhotoPicker() }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Elegir foto de mi mano") }
+                TextButton({ page = 3; error = "" }) { Text("Recuperar mi cristal") }
+                TextButton(close) { Text("Explorar sin foto") }
             }
             1->{
                 Hint("Mantén la palma abierta frente a la luz o pulsa Capturar.")
@@ -189,9 +224,9 @@ private fun scan(bitmap:Bitmap):String {
                             error = ""
                             page = 2
                         },
-                        onFailure = {
+                        onFailure = { reason ->
                             page = 0
-                            error = "No se pudo abrir la cámara. Prueba con una foto de la galería."
+                            error = reason
                         }
                     )
                 }
@@ -260,7 +295,7 @@ private fun scan(bitmap:Bitmap):String {
                 Hint("Guarda el QR en privado. Quien tenga el código podrá reconstruir tu cristal y leer los datos natales. No incluye el resto de la bóveda.")
                 Image(remember(o){qr(o.code()).asImageBitmap()},"QR de recuperación",Modifier.size(195.dp))
                 Button({save.launch("Phonolith-privado.png")}){Text("Guardar QR privado")}
-                OutlinedButton({ affinityScore = null; page = 5 }, Modifier.fillMaxWidth()) {
+                OutlinedButton({ affinityScore = null; openCamera(5) }, Modifier.fillMaxWidth()) {
                     Text("Comprobar afinidad con mi palma")
                 }
                 affinityScore?.let { score ->
@@ -281,9 +316,9 @@ private fun scan(bitmap:Bitmap):String {
                             affinityScore = computeAffinity(o.genes, scanned.genes)
                             page = 4
                         },
-                        onFailure = {
+                        onFailure = { reason ->
                             page = 4
-                            error = "No se pudo abrir la cámara para comprobar afinidad."
+                            error = reason
                         }
                     )
                 }
@@ -302,11 +337,12 @@ private fun scan(bitmap:Bitmap):String {
     val headphones by Music.headphones.collectAsState()
     val beatHz by Music.activeBeatHz.collectAsState()
     val dna = remember(state.activeSpecimenId, state.activeEmotion) { vm.buildStoneDna() }
+    var showAdvanced by remember { mutableStateOf(false) }
     fun set(m: Mix) { Music.mix.value = m }
-    Page("El sonido de tu joya") {
+    Page("Sonido") {
         val currentPreset = remember(state.activePresetId) { SoundPresets.get(state.activePresetId) }
-        Button({ Music.toggle(ctx, state.activeSpecimen!!, dna) }) {
-            Text(if (playing) "Pausar" else "Escuchar")
+        Button({ Music.toggle(ctx, state.activeSpecimen!!, dna) }, Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
+            Text(if (playing) "Pausar música" else "Escuchar ahora")
         }
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -331,7 +367,7 @@ private fun scan(bitmap:Bitmap):String {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = "Santuario #${currentPreset.id.toString().padStart(3, '0')} / 1000",
+                    text = "Set #${currentPreset.id.toString().padStart(3, '0')} / 1000",
                     color = CopperGold,
                     fontSize = 12.sp,
                     letterSpacing = 1.6.sp
@@ -340,7 +376,7 @@ private fun scan(bitmap:Bitmap):String {
                     text = currentPreset.name,
                     fontFamily = CormorantFontFamily,
                     color = QuartzIvory,
-                    fontSize = 20.sp,
+                    fontSize = 21.sp,
                     textAlign = TextAlign.Center
                 )
                 Slider(
@@ -365,98 +401,84 @@ private fun scan(bitmap:Bitmap):String {
                         Text("Set de piedra")
                     }
                 }
-                Hint("Atmósfera (${SoundPresets.atmospheres[currentPreset.atmosphereIdx].label})")
-                Choice(SoundPresets.atmospheres.map { it.label }, currentPreset.atmosphereIdx) { aIdx ->
-                    vm.selectSoundPreset(SoundPresets.idFrom(aIdx, currentPreset.scaleIdx, currentPreset.cadenceIdx))
-                }
-                Hint("Escala (${SoundPresets.scales[currentPreset.scaleIdx].label})")
-                Choice(SoundPresets.scales.map { it.label }, currentPreset.scaleIdx) { sIdx ->
-                    vm.selectSoundPreset(SoundPresets.idFrom(currentPreset.atmosphereIdx, sIdx, currentPreset.cadenceIdx))
-                }
-                Hint("Cadencia (${SoundPresets.cadences[currentPreset.cadenceIdx].label})")
-                Choice(SoundPresets.cadences.map { it.label }, currentPreset.cadenceIdx) { cIdx ->
-                    vm.selectSoundPreset(SoundPresets.idFrom(currentPreset.atmosphereIdx, currentPreset.scaleIdx, cIdx))
-                }
             }
         }
-        Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = SlateElevated,
-            border = BorderStroke(1.dp, if (headphones) JadeTourmaline.copy(alpha = 0.5f) else CopperGold.copy(alpha = 0.45f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = if (headphones) "Auriculares detectados · Binaural estéreo" else "Altavoz · Pulso isocrónico suave",
-                    color = if (headphones) JadeTourmaline else CopperGold,
-                    fontSize = 13.sp
-                )
-                Text(
-                    text = "Curva ΔHz de esta piedra: ${"%.1f".format(currentPreset.binauralStartHz)} → ${"%.1f".format(currentPreset.binauralTargetHz)} Hz  (ahora ${"%.1f".format(beatHz)} Hz)",
-                    color = FeldsparSilver,
-                    fontSize = 11.sp,
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
-        Hint("Tocar, frotar o dividir tu piedra modula suavemente el pulso y los armónicos.")
-        Choice(listOf("Original", "Viva"), if (mix.live) 1 else 0) { set(mix.copy(live = it == 1)) }
-        if (state.isCleaved) {
-            Hint("Toca una pieza para silenciar su voz")
-            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                state.shards.indices.forEach { i ->
-                    FilterChip(i !in mix.muted, { set(mix.copy(muted = if (i in mix.muted) mix.muted - i else mix.muted + i)) }, { Text("♪ ${i + 1}") })
-                }
-            }
-        }
-        Hint("Espacio acústico")
-        Choice(Space.entries.map { it.title }, mix.space.ordinal) { set(mix.copy(space = Space.entries[it])) }
-        Hint("Mezcla · Música (${(mix.musicLevel * 100).roundToInt()}%)")
-        Slider(mix.musicLevel, { set(mix.copy(musicLevel = it)) })
-        Hint("Mezcla · Binaural / Isocrónico (${(mix.binauralLevel * 100).roundToInt()}%)")
-        Slider(mix.binauralLevel, { set(mix.copy(binauralLevel = it)) })
-        Hint("Mezcla · Naturaleza orgánica (${(mix.natureLevel * 100).roundToInt()}%)")
-        Slider(mix.natureLevel, { set(mix.copy(natureLevel = it)) })
         Hint("Volumen maestro")
         Slider(mix.volume, { set(mix.copy(volume = it)) })
-        Hint("Movimiento espacial")
-        Slider(mix.motion, { set(mix.copy(motion = it)) })
-        Hint("Temporizador · fundido suave de 30 s al final")
+        Hint("Temporizador · fundido suave")
         Minutes(mix.minutes) { set(mix.copy(minutes = it)) }
-        Hint("Afinación")
-        val tuningIdx = when {
-            mix.justIntonation -> 2
-            mix.tuning == 432 -> 1
-            else -> 0
+        Hint(if (headphones) "Auriculares · Binaural estéreo (${"%.1f".format(beatHz)} Hz)" else "Altavoz · Pulso suave (${"%.1f".format(beatHz)} Hz)")
+
+        TextButton(onClick = { showAdvanced = !showAdvanced }) {
+            Text(if (showAdvanced) "Ocultar ajustes avanzados ▲" else "Ajustes avanzados ▼", color = CopperGold)
         }
-        Choice(listOf("440 Hz", "432 Hz", "Justa"), tuningIdx) { idx ->
-            when (idx) {
-                0 -> set(mix.copy(tuning = 440, justIntonation = false))
-                1 -> set(mix.copy(tuning = 432, justIntonation = false))
-                else -> set(mix.copy(tuning = 432, justIntonation = true))
+
+        if (showAdvanced) {
+            Hint("Atmósfera (${SoundPresets.atmospheres[currentPreset.atmosphereIdx].label})")
+            Choice(SoundPresets.atmospheres.map { it.label }, currentPreset.atmosphereIdx) { aIdx ->
+                vm.selectSoundPreset(SoundPresets.idFrom(aIdx, currentPreset.scaleIdx, currentPreset.cadenceIdx))
             }
+            Hint("Escala (${SoundPresets.scales[currentPreset.scaleIdx].label})")
+            Choice(SoundPresets.scales.map { it.label }, currentPreset.scaleIdx) { sIdx ->
+                vm.selectSoundPreset(SoundPresets.idFrom(currentPreset.atmosphereIdx, sIdx, currentPreset.cadenceIdx))
+            }
+            Hint("Cadencia (${SoundPresets.cadences[currentPreset.cadenceIdx].label})")
+            Choice(SoundPresets.cadences.map { it.label }, currentPreset.cadenceIdx) { cIdx ->
+                vm.selectSoundPreset(SoundPresets.idFrom(currentPreset.atmosphereIdx, currentPreset.scaleIdx, cIdx))
+            }
+            Choice(listOf("Original", "Viva"), if (mix.live) 1 else 0) { set(mix.copy(live = it == 1)) }
+            if (state.isCleaved) {
+                Hint("Toca una pieza para silenciar su voz")
+                Row(Modifier.horizontalScroll(rememberScrollState())) {
+                    state.shards.indices.forEach { i ->
+                        FilterChip(i !in mix.muted, { set(mix.copy(muted = if (i in mix.muted) mix.muted - i else mix.muted + i)) }, { Text("♪ ${i + 1}") })
+                    }
+                }
+            }
+            Hint("Espacio acústico")
+            Choice(Space.entries.map { it.title }, mix.space.ordinal) { set(mix.copy(space = Space.entries[it])) }
+            Hint("Música (${(mix.musicLevel * 100).roundToInt()}%)")
+            Slider(mix.musicLevel, { set(mix.copy(musicLevel = it)) })
+            Hint("Binaural / Isocrónico (${(mix.binauralLevel * 100).roundToInt()}%)")
+            Slider(mix.binauralLevel, { set(mix.copy(binauralLevel = it)) })
+            Hint("Naturaleza (${(mix.natureLevel * 100).roundToInt()}%)")
+            Slider(mix.natureLevel, { set(mix.copy(natureLevel = it)) })
+            Hint("Movimiento espacial")
+            Slider(mix.motion, { set(mix.copy(motion = it)) })
+            Hint("Afinación")
+            val tuningIdx = when {
+                mix.justIntonation -> 2
+                mix.tuning == 432 -> 1
+                else -> 0
+            }
+            Choice(listOf("440 Hz", "432 Hz", "Justa"), tuningIdx) { idx ->
+                when (idx) {
+                    0 -> set(mix.copy(tuning = 440, justIntonation = false))
+                    1 -> set(mix.copy(tuning = 432, justIntonation = false))
+                    else -> set(mix.copy(tuning = 432, justIntonation = true))
+                }
+            }
+            val tones = listOf(0, 396, 528, 639, 852)
+            Hint("Tono continuo opcional · Hz")
+            Choice(listOf("Sin tono", "396", "528", "639", "852"), tones.indexOf(mix.tone)) { set(mix.copy(tone = tones[it])) }
+            if (mix.tone > 0) {
+                Hint("Diferencia entre oídos · ${mix.beat} Hz")
+                Slider(mix.beat.toFloat(), { set(mix.copy(beat = it.roundToInt())) }, valueRange = 0f..12f, steps = 11)
+            }
+            OutlinedButton(
+                onClick = { vm.exportBinauralSession(ctx, if (mix.minutes in 1..15) mix.minutes else 3) },
+                enabled = !state.exportingSession,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            ) {
+                Text(if (state.exportingSession) "Guardando sesión WAV…" else "Guardar sesión WAV privada")
+            }
+            Hint("Clima de ${city.ifEmpty { "tu elección" }} · sin GPS")
+            ChooseCity { if (it != null) Music.choose(ctx, it) }
+            if (city.isNotBlank()) TextButton({ Music.choose(ctx, null) }) { Text("Quitar ciudad") }
+            var reduced by remember { mutableStateOf(state.scene.reduced) }
+            Row(verticalAlignment = Alignment.CenterVertically) { Text("Reducir movimiento   "); Switch(reduced, { reduced = it; vm.reduced(it) }) }
+            TextButton({ Music.stop() }) { Text("Detener música") }
         }
-        val tones = listOf(0, 396, 528, 639, 852)
-        Hint("Tono continuo opcional · Hz")
-        Choice(listOf("Sin tono", "396", "528", "639", "852"), tones.indexOf(mix.tone)) { set(mix.copy(tone = tones[it])) }
-        if (mix.tone > 0) {
-            Hint("Diferencia entre oídos · ${mix.beat} Hz")
-            Slider(mix.beat.toFloat(), { set(mix.copy(beat = it.roundToInt())) }, valueRange = 0f..12f, steps = 11)
-        }
-        OutlinedButton(
-            onClick = { vm.exportBinauralSession(ctx, if (mix.minutes in 1..15) mix.minutes else 3) },
-            enabled = !state.exportingSession,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        ) {
-            Text(if (state.exportingSession) "Guardando sesión WAV…" else "Guardar sesión WAV privada")
-        }
-        Hint("Clima de ${city.ifEmpty { "tu elección" }} · Open-Meteo recibe las coordenadas de la ciudad, sin GPS.")
-        ChooseCity { if (it != null) Music.choose(ctx, it) }
-        if (city.isNotBlank()) TextButton({ Music.choose(ctx, null) }) { Text("Quitar ciudad") }
-        var reduced by remember { mutableStateOf(state.scene.reduced) }
-        Row(verticalAlignment = Alignment.CenterVertically) { Text("Reducir movimiento   "); Switch(reduced, { reduced = it; vm.reduced(it) }) }
-        Hint("GeoNames · Open-Meteo · MIT KEMAR, Gardner y Martin · Astronomy Engine")
-        TextButton({ Music.stop() }) { Text("Detener música") }
     }
 }
 @Composable fun Choice(names:List<String>,selected:Int,action:(Int)->Unit) {
