@@ -20,6 +20,20 @@ class GenesisTest {
         assertTrue(runCatching { Origin.read(o.code().dropLast(2)) }.isFailure)
         assertEquals(CrystalMeshBuilder.buildSpecimenMesh(o.stone()).vertexBuffer,CrystalMeshBuilder.buildSpecimenMesh(copy.stone()).vertexBuffer)
     }
+    @Test fun personalCurvesAndPointsSurviveRecovery() {
+        val pattern = List(47) { (it*7)%32 }
+        val o = Origin.create(LocalDate.of(1999,8,2),null,null,List(10){120},pattern)
+        assertTrue(o.code().startsWith("GN3-"))
+        val restored = Origin.read(o.code())
+        assertEquals(o,restored)
+        assertEquals(pattern,restored.stone().palmPattern)
+        val mesh = CrystalMeshBuilder.buildSpecimenMesh(restored.stone(),stageOrdinal=0)
+        assertEquals(mesh.vertexBuffer,CrystalMeshBuilder.buildSpecimenMesh(o.stone()).vertexBuffer)
+        val altered = restored.stone().copy(palmPattern=listOf(31)+pattern.drop(1))
+        assertNotEquals(mesh.vertexBuffer,CrystalMeshBuilder.buildSpecimenMesh(altered).vertexBuffer)
+        assertNotNull(SolidCut.clip(mesh,floatArrayOf(1f,0f,0f,.038f)))
+    }
+
     @Test fun jewelryCanBeSplit() {
         for(name in listOf("Diamante","Esmeralda","Oro","Cuarzo","Rubí")) {
             val m=CrystalMeshBuilder.buildSpecimenMesh(PhoneticCrystallizer.crystallize(name))

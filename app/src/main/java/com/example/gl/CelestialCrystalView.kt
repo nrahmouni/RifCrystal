@@ -304,6 +304,7 @@ class CelestialRenderer(
     private val particlePool = ParticleSystemPool(540)
     private var birthTime = 0f
     private var currentSpecimenId = ""
+    private val palmInlay = PalmInlay()
     private var currentStageOrdinal = -1
     @Volatile private var pendingStageOrdinal = -1
     @Volatile private var pendingSpecimen: PhonolithSpecimen? = null
@@ -513,6 +514,7 @@ class CelestialRenderer(
             cChladniN = GLES20.glGetUniformLocation(crystalProg, "uChladniN")
             cBirth = GLES20.glGetUniformLocation(crystalProg, "uBirth")
             cPalm = GLES20.glGetUniformLocation(crystalProg, "uPalm")
+            palmInlay.initialize(crystalProg)
             cModel = GLES20.glGetUniformLocation(crystalProg, "uModelMatrix")
             cMvp = GLES20.glGetUniformLocation(crystalProg, "uMvpMatrix")
             cKintsugi = GLES20.glGetUniformLocation(crystalProg, "uKintsugi")
@@ -697,6 +699,7 @@ class CelestialRenderer(
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glUseProgram(crystalProg)
+        palmInlay.bind(pendingSpecimen?.palmPattern.orEmpty())
 
         GLES20.glEnableVertexAttribArray(cPos)
         GLES20.glEnableVertexAttribArray(cNorm)

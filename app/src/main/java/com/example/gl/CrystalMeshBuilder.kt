@@ -51,6 +51,12 @@ object CrystalMeshBuilder {
             return pack(verts)
         }
 
+        // Preserve the five personal points even when the daily stage changes.
+        if (specimen.palmPattern.size >= 5 && specimen.genes.size == 11) {
+            buildDefaultCluster(verts,specimen,random,miniature,tau)
+            return pack(verts)
+        }
+
         // Explicit evolutionary stages (0..6) override the silhouette while honoring hand genes.
         if (stageOrdinal in 0..6 && !miniature) {
             when (stageOrdinal) {
@@ -184,8 +190,8 @@ object CrystalMeshBuilder {
     ) {
         val title = java.text.Normalizer.normalize(specimen.sourceText.lowercase(), java.text.Normalizer.Form.NFD)
             .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
-        val sides = if ("cuarzo" in title) 6 else if (specimen.crystalSystem == CrystalSystem.CUBIC) 4 else specimen.crystalSystem.vertexCount
-        val crown = when (specimen.crystalSystem) {
+        val sides = if (specimen.palmPattern.isNotEmpty() || "cuarzo" in title) 6 else if (specimen.crystalSystem == CrystalSystem.CUBIC) 4 else specimen.crystalSystem.vertexCount
+        val crown = if (specimen.palmPattern.isNotEmpty()) .21f else when (specimen.crystalSystem) {
             CrystalSystem.CUBIC -> 0.045f
             CrystalSystem.TRIGONAL -> 0.22f
             else -> 0.17f + random.nextFloat() * 0.15f
@@ -208,6 +214,15 @@ object CrystalMeshBuilder {
                 val finger = specimen.genes[i] / 255f
                 val spread = specimen.genes[5] / 255f
                 val side = i - 2
+                if (specimen.palmPattern.size >= 5) {
+                    val lean = (specimen.palmPattern[i]/31f-.5f)*.96f + side*.065f
+                    val height = 1.10f + finger*.91f + .27f*(1f-abs(side)*.5f)
+                    val half = height*.395f
+                    appendCrystalSpire(verts,6,.22f+finger*.14f,half,height-half,
+                        side*.265f, -.81f+half, -.08f*abs(side),side*.068f,-lean,
+                        7f,.18f+i*.41f,abs(side)*.14f)
+                    continue
+                }
                 val angle = if (side < 0) 3.14f + side * 0.26f else side * 0.27f
                 grow(
                     angle, abs(side) * 0.27f, abs(side) * (0.12f + spread * 0.18f),

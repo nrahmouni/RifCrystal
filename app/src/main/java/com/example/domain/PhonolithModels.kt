@@ -114,6 +114,7 @@ data class PhonolithSpecimen(
     val primaryAccentArgb: Long,
     val secondaryAccentArgb: Long,
     val genes: List<Int> = emptyList(),
+    val palmPattern: List<Int> = emptyList(),
     val isHybrid: Boolean = false,
     val parentTexts: List<String> = emptyList(),
     val parentIds: List<String> = emptyList(),

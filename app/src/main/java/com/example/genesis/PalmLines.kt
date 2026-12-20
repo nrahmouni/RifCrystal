@@ -83,3 +83,26 @@ internal fun traceCreases(gray: FloatArray, n: Int): List<List<Offset>> {
     }
     return lines
 }
+
+// Five directions, followed by up to three stylised seven-point polylines.
+// Quantise to a 32 x 32 grid; neither the photograph nor a dense palm map is exported.
+internal fun crystalPattern(points: List<Offset>, paths: List<List<Offset>>): List<Int> {
+    val up = points[9]-points[0]
+    val across = points[17]-points[5]
+    val side = if (up.x*across.y-up.y*across.x<0) -1f else 1f
+    fun quantize(t:Float) = (t*31).roundToInt().coerceIn(0,31)
+    val result = mutableListOf<Int>()
+    for (i in listOf(4,8,12,16,20)) {
+        val finger = points[i]-points[0]
+        val angle = atan2(side*(up.x*finger.y-up.y*finger.x),up.x*finger.x+up.y*finger.y)
+        result += quantize(.5f+angle/2.6f)
+    }
+    for (path in paths.sortedByDescending { it.size }.take(3)) {
+        for (i in 0..6) {
+            val p = path[(i*(path.size-1)/6f).roundToInt()]
+            result += quantize(p.x/223f)
+            result += quantize(p.y/223f)
+        }
+    }
+    return result
+}

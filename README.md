@@ -2,7 +2,13 @@
 
 Instrumento de cristales para Android. Cada frase determina una forma, un color y varios modos acústicos. La bóveda se guarda en el dispositivo.
 
-## Palma 2.3
+## Cristal de la palma 2.4
+
+Escanea la mano o elige una foto, revisa los trazos y añade tu nacimiento. Pulsa **Dar vida a mi cristal**. Las cinco puntas se inclinan según la dirección de cada dedo respecto a la muñeca. Hasta tres pliegues largos se representan con vetas doradas sobre las facetas. Si no se detecta ninguno, puedes repetir la captura o crear la pieza sin esas vetas.
+
+Guarda tu QR anterior antes de reemplazar una pieza. Se siguen admitiendo los códigos GN2, que conservan la forma anterior. Los nuevos códigos GN3 incluyen cinco direcciones y hasta tres curvas simplificadas de siete puntos. Estos datos se pueden leer con el código. Mantenlo en privado.
+
+## Vista de la palma
 
 En la Bóveda Celestial encontrarás seis minerales, incluido el nuevo cristal de roca.
 
@@ -12,7 +18,7 @@ En **Crear con la cámara**, muestra la palma abierta con luz lateral suave dura
 
 **Tu palma** muestra la fotografía encuadrada desde la muñeca hasta los dedos. Los trazos dorados siguen pliegues largos detectados entre la muñeca y el nacimiento de los dedos. Pulsa **Ver original** para comprobarlos y **Ampliar palma** para ver el detalle. Desliza horizontalmente para inclinar la foto sobre una malla curva. La inclinación es un efecto visual. La detección depende de la luz y el enfoque y puede omitir líneas débiles o marcar sombras. Si faltan trazos, vuelve a leer la mano con luz lateral suave.
 
-Las imágenes y el mapa de pliegues se procesan en memoria. Solo las proporciones y cuatro valores de contraste pasan a la receta del cristal. El código de recuperación reconstruye la pieza sin incluir la fotografía ni la malla de la palma.
+Las imágenes y el mapa de pliegues se procesan en memoria. La receta conserva las proporciones, cuatro medidas de contraste y el patrón simplificado de la mano. El código de recuperación reconstruye la pieza sin incluir la fotografía ni la malla de la palma.
 
 ## Minerales 2.1
 

@@ -17,7 +17,7 @@ import kotlin.math.*
 private const val N = 224
 class PalmSurface(val pixels: IntArray, val folds: FloatArray, val bands: List<Int>, val detail: Float,
     val photo: Bitmap? = null, val lines: List<List<Offset>> = emptyList(),
-    val focus: Offset = Offset.Zero, val span: Float = 1f)
+    val focus: Offset = Offset.Zero, val span: Float = 1f, val pattern: List<Int> = emptyList())
 
 // Sample the interior between the wrist and metacarpals in hand-relative coordinates.
 internal fun palmSurface(image: Bitmap, p: List<Offset>): PalmSurface? {
@@ -63,7 +63,8 @@ internal fun palmSurface(image: Bitmap, p: List<Offset>): PalmSurface? {
     android.graphics.Canvas(photo).drawBitmap(image,android.graphics.Rect(left,top,right,bottom),
         android.graphics.Rect(0,0,photo.width,photo.height),android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
     fun map(pos:Offset) = Offset((pos.x-left)*photo.width/(right-left),(pos.y-top)*photo.height/(bottom-top))
-    val lines = traceCreases(gray,N).map { line -> line.map { pt ->
+    val traces = traceCreases(gray,N)
+    val lines = traces.map { line -> line.map { pt ->
         val t = .99f-.86f*pt.y/(N-1)
         map(p[0]+axis*t+lateral*((pt.x/(N-1)-.5f)*(.58f+.40f*t)))
     } }
@@ -72,7 +73,7 @@ internal fun palmSurface(image: Bitmap, p: List<Offset>): PalmSurface? {
         val delta = map(corner)-focus
         max(abs(delta.x),abs(delta.y))
     }*2.15f
-    return PalmSurface(pixels,measured.folds,measured.bands,measured.detail,photo,lines,focus,span)
+    return PalmSurface(pixels,measured.folds,measured.bands,measured.detail,photo,lines,focus,span,crystalPattern(p,traces))
 }
 
 // A crease must be darker than BOTH banks. This rejects uniform shadows and ramps.

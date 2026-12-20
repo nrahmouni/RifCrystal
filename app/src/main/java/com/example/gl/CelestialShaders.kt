@@ -316,6 +316,8 @@ object CelestialShaders {
         uniform float uMohs;
         uniform float uOpacity;
         uniform vec4 uPalm;
+        uniform sampler2D uInlay;
+        uniform float uHasInlay;
         uniform float uTomography;
         uniform float uHeatGlow;
         uniform float uKintsugi;
@@ -476,6 +478,11 @@ object CelestialShaders {
             float edge = min(vBary.x, min(vBary.y, vBary.z));
             float glint = 1.0 - smoothstep(0.0, 0.009, edge);
             gem += mix(tint, vec3(1.0), 0.72) * glint * (0.09 + key * 0.32 + fresnel * 0.58);
+            if (uHasInlay > .5) {
+                vec2 palmUV = vec2(.5 + vLocalPos.x / 1.84, (.84 - vLocalPos.y) / 1.35);
+                float ink = texture2D(uInlay,palmUV).a;
+                gem = mix(gem,vec3(1.,.69,.23)*(.96+.32*key+.4*uEnergy),ink*.94);
+            }
             float contour = 1.0 - smoothstep(0.0, 0.075, abs(vWave));
             gem += uTomography * (contour * 0.68 + glint * 0.48) * vec3(0.72, 0.94, 1.0);
             gl_FragColor = vec4(gem, clamp(uOpacity - uTomography * 0.30, 0.35, 1.0));

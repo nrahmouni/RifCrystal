@@ -130,7 +130,7 @@ private fun scan(bitmap:Bitmap):String {
                 android.util.Log.e("PhonolithGenesis", "Action failed on page $page", e)
                 error = when (page) {
                     2 -> "Revisa la fecha (DD/MM/AAAA) y la hora (HH:MM)."
-                    3 -> "Código QR o GN2 incorrecto. Prueba otra vez."
+                    3 -> "Código de recuperación incorrecto. Prueba otra vez."
                     else -> e.message?.takeIf { it.isNotBlank() && it.length < 110 }
                         ?: "Usa una foto nítida con la palma abierta y los dedos visibles."
                 }
@@ -248,7 +248,13 @@ private fun scan(bitmap:Bitmap):String {
                 currentPalm.surface?.let { surface ->
                     PalmRelief(surface)
                 }
-                Hint("Cuatro zonas de pliegues inspiran las vetas de tu cristal. La imagen se descarta al salir.")
+                val count = minOf(3,currentPalm.surface?.lines?.size ?: 0)
+                Hint(when(count) {
+                    0 -> "Cinco puntas seguirán tus dedos. Repite la toma para incluir vetas."
+                    1 -> "Tus dedos forman cinco puntas y el pliegue dibuja una veta dorada."
+                    else -> "Tus dedos forman cinco puntas. Los $count trazos más largos se convierten en vetas doradas."
+                })
+                Hint("El QR guardará el patrón simplificado. La foto se descarta al salir.")
                 Text("Tu cielo natal",fontFamily=CormorantFontFamily,color=QuartzIvory,fontSize=28.sp)
                 OutlinedTextField(date,{date=it},label={Text("Nacimiento · DD/MM/AAAA")},singleLine=true)
                 OutlinedTextField(hour,{hour=it},label={Text("Hora · HH:MM (opcional)")},singleLine=true)
@@ -259,13 +265,13 @@ private fun scan(bitmap:Bitmap):String {
                     require(parts.size == 3)
                     val birth=LocalDate.of(parts[2],parts[1],parts[0])
                     require(!birth.isAfter(LocalDate.now()))
-                    val o=Origin.create(birth,hour.takeIf{it.isNotBlank()}?.let{LocalTime.parse(it.trim())},city,currentPalm.genes)
+                    val o=Origin.create(birth,hour.takeIf{it.isNotBlank()}?.let{LocalTime.parse(it.trim())},city,currentPalm.genes,currentPalm.surface?.pattern.orEmpty())
                     vm.install(o); close()
                 }}, enabled = !busy){Text("Dar vida a mi cristal")}
                 TextButton({ page = 0; error = ""; city = null; palm = null }, enabled = !busy) { Text("Volver a leer la mano") }
             }
             3->{
-                Hint("Introduce el código privado GN2 o elige la imagen de tu QR.")
+                Hint("Introduce el código privado GN2 o GN3 o elige la imagen de tu QR.")
                 OutlinedTextField(code,{code=it.trim()},label={Text("Código de recuperación")})
                 TextButton({ launchPhotoPicker() }) { Text("Leer imagen QR") }
                 Button({runTask{vm.install(Origin.read(code));close()}}){Text("Restaurar")}
@@ -276,7 +282,7 @@ private fun scan(bitmap:Bitmap):String {
                 Hint("Sol en "+state.sky?.constellation+" · "+if(o.exact)"Cielo local" else "Cielo aproximado")
                 OutlinedTextField(name,{name=it.take(22)},singleLine=true,label={Text("Nombre")})
                 TextButton({runTask { vm.install(o.copy(name=name.trim().ifBlank{o.name}));close() }}){Text("Guardar nombre")}
-                Hint("Guarda el QR en privado. Quien tenga el código podrá reconstruir tu cristal y leer los datos natales. No incluye el resto de la bóveda.")
+                Hint("Guarda el QR en privado. Quien tenga el código podrá reconstruir tu cristal y leer los datos natales y el patrón simplificado de la mano. No incluye el resto de la bóveda.")
                 Image(remember(o){qr(o.code()).asImageBitmap()},"QR de recuperación",Modifier.size(195.dp))
                 Button({save.launch("Phonolith-privado.png")}){Text("Guardar QR privado")}
                 OutlinedButton({ affinityScore = null; openCamera(5) }, Modifier.fillMaxWidth()) {
