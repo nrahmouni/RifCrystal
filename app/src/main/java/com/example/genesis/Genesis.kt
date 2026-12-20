@@ -245,14 +245,15 @@ private fun scan(bitmap:Bitmap):String {
             }
             2->{
                 val currentPalm = palm ?: run { page = 0; return@Page }
+                var chosen by remember(currentPalm) { mutableStateOf(currentPalm.surface?.lines.orEmpty()) }
                 currentPalm.surface?.let { surface ->
-                    PalmRelief(surface)
+                    PalmRelief(surface, chosen) { chosen = it }
                 }
-                val count = minOf(3,currentPalm.surface?.lines?.size ?: 0)
+                val count = chosen.size
                 Hint(when(count) {
-                    0 -> "Cinco puntas seguirán tus dedos. Repite la toma para incluir vetas."
+                    0 -> "Cinco puntas seguirán tus dedos."
                     1 -> "Tus dedos forman cinco puntas y el pliegue dibuja una veta dorada."
-                    else -> "Tus dedos forman cinco puntas. Los $count trazos más largos se convierten en vetas doradas."
+                    else -> "Tus dedos forman cinco puntas. Los $count trazos seleccionados se convierten en vetas doradas."
                 })
                 Hint("El QR guardará el patrón simplificado. La foto se descarta al salir.")
                 Text("Tu cielo natal",fontFamily=CormorantFontFamily,color=QuartzIvory,fontSize=28.sp)
@@ -265,7 +266,7 @@ private fun scan(bitmap:Bitmap):String {
                     require(parts.size == 3)
                     val birth=LocalDate.of(parts[2],parts[1],parts[0])
                     require(!birth.isAfter(LocalDate.now()))
-                    val o=Origin.create(birth,hour.takeIf{it.isNotBlank()}?.let{LocalTime.parse(it.trim())},city,currentPalm.genes,currentPalm.surface?.pattern.orEmpty())
+                    val o=Origin.create(birth,hour.takeIf{it.isNotBlank()}?.let{LocalTime.parse(it.trim())},city,currentPalm.genes,currentPalm.surface?.recipe(chosen).orEmpty())
                     vm.install(o); close()
                 }}, enabled = !busy){Text("Dar vida a mi cristal")}
                 TextButton({ page = 0; error = ""; city = null; palm = null }, enabled = !busy) { Text("Volver a leer la mano") }

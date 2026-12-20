@@ -17,73 +17,99 @@ internal fun traceCreases(gray: FloatArray, n: Int): List<List<Offset>> {
             blurred[i] = (tmp[i-2*n]+4*tmp[i-n]+6*tmp[i]+4*tmp[i+n]+tmp[i+2*n])/16
         }
     }
-    val score = FloatArray(gray.size)
-    val tangent = IntArray(gray.size)
-    val dx = IntArray(16) { (cos(it*PI/8)*4).roundToInt() }
-    val dy = IntArray(16) { (sin(it*PI/8)*4).roundToInt() }
-    val candidates = ArrayList<Int>()
-    for (y in 10 until n-10) for (x in 10 until n-10) {
-        val i = y*n+x
-        for (k in 0..7) {
-            val normal = dx[k]*n-dy[k]
-            val along = dx[k]+dy[k]*n
-            val center = blurred[i]
-            val valley = max(min(blurred[i+normal],blurred[i-normal]),
-                min(blurred[i+2*normal],blurred[i-2*normal]))-center
-            val strength = valley - .32f*abs(blurred[i+along]+blurred[i-along]-2*center)
-            if (strength>score[i]) {
-                score[i] = strength
-                tangent[i] = k
+    // Evaluate complete paths in both scan directions instead of greedily extending
+    // individual dark pixels. Each state remembers the local slope of the crease.
+    val paths = mutableListOf<Pair<Float,List<Offset>>>()
+    val stride = 4
+    val slopes = 5
+    val states = n*slopes
+    val parents = IntArray((n/stride+1)*states)
+    val scores = FloatArray(states)
+    val next = FloatArray(states)
+    for (vertical in listOf(false,true)) {
+        fun index(x:Int,y:Int) = if (vertical) x*n+y else y*n+x
+        val mask = BooleanArray(n*n)
+        val evidence = FloatArray(parents.size)
+        val cols = (n-25)/stride
+        for (col in 0..cols) for (y in 12 until n-12) {
+            val x = 12+col*stride
+            val i = index(x,y)
+            for (s in 0 until slopes) {
+                val dy = (s-2)*2
+                val side = index(-dy,stride)
+                val along = index(stride,dy)
+                // Average along the tangent before comparing both banks.
+                fun local(j:Int) = (blurred[j]*2+blurred[j+along]+blurred[j-along])*.25f
+                val center = local(i)
+                val valley = max(min(local(i+side),local(i-side)),min(local(i+side*2),local(i-side*2)))-center
+                val bend = abs(blurred[i+along]+blurred[i-along]-2*blurred[i])
+                val contrast = valley - .14f*bend
+                evidence[col*states+y*slopes+s] = (contrast*.80f-2.45f).coerceIn(-6f,6f)
             }
         }
-        if (score[i] > 4f) candidates.add(i)
-    }
-    val used = BooleanArray(gray.size)
-    val lines = mutableListOf<List<Offset>>()
-    for (seed in candidates.sortedByDescending { score[it] }.take(1600)) {
-        if (used[seed]) continue
-        val visited = hashSetOf(seed)
-        fun follow(initial: Int): List<Int> {
-            var dir = initial
-            var i = seed
-            val chain = mutableListOf<Int>()
-            for (step in 0..70) {
-                var best = -1
-                var nextDir = dir
-                var highest = 0f
-                for (turn in -2..2) {
-                    val k = (dir+turn+16)%16
-                    val j = i + dx[k]+dy[k]*n
-                    if (used[j] || j in visited || score[j]<1.65f) continue
-                    val delta = abs(tangent[j]-k%8)
-                    val bend = min(delta,8-delta)
-                    if (bend>2) continue
-                    val weight = min(score[j],16f)/(1f+.27f*turn*turn+.22f*bend*bend)
-                    if (weight>highest) {
-                        highest = weight
-                        best = j
-                        nextDir = k
+        scores.fill(0f)
+        for (pass in 0..3) {
+            var end = -1
+            var peak = 0f
+            scores.fill(0f)
+            for (col in 0..cols) {
+                next.fill(0f)
+                for (y in 12 until n-12) {
+                    if (mask[index(12+col*stride,y)]) continue
+                    for (s in 0 until slopes) {
+                        val j = y*slopes+s
+                        val k = col*states+j
+                        val previous = (y-(s-2)*2)*slopes
+                        var best = 0f
+                        var parent = -1
+                        for (t in max(0,s-1)..min(4,s+1)) {
+                            val value = scores[previous+t] - if (s==t) 0f else 3.4f
+                            if (value>best) {
+                                best = value
+                                parent = (col-1)*states+previous+t
+                            }
+                        }
+                        next[j] = max(0f,best+evidence[k])
+                        parents[k] = parent
+                        if (next[j]>peak) {
+                            peak = next[j]
+                            end = k
+                        }
                     }
                 }
-                if (best<0) break
-                chain.add(best)
-                visited.add(best)
-                i = best
-                dir = nextDir
+                next.copyInto(scores)
             }
-            return chain
+            if (peak<22f) break
+            val chain = mutableListOf<Offset>()
+            var supported = 0
+            while (end>=0) {
+                val x = 12+end/states*stride
+                val y = end%states/slopes
+                chain.add(if (vertical) Offset(y.toFloat(),x.toFloat()) else Offset(x.toFloat(),y.toFloat()))
+                if (evidence[end]>0) supported++
+                for (a in -9..9) for (b in -9..9) mask[index(x+a,y+b)] = true
+                end = parents[end]
+            }
+            if (chain.size>=18 && supported>=chain.size*.73f) {
+                val smooth = chain.reversed().mapIndexed { i,p ->
+                    if (i==0 || i==chain.lastIndex) p else {
+                        val a = chain[chain.lastIndex-i-1]
+                        val b = chain[chain.lastIndex-i+1]
+                        Offset((a.x+2*p.x+b.x)*.25f,(a.y+2*p.y+b.y)*.25f)
+                    }
+                }
+                paths += peak to smooth
+            }
         }
-        val ids = follow(tangent[seed]).asReversed()+seed+follow(tangent[seed]+8)
-        if (ids.size<10) continue
-        val path = ids.map { Offset((it%n).toFloat(),(it/n).toFloat()) }
-        if ((path.first()-path.last()).getDistance()<34f) continue
+    }
+    val lines = mutableListOf<List<Offset>>()
+    for ((_,path) in paths.sortedByDescending { it.first }) {
+        if (lines.any { old -> path.count { p -> old.any { (it-p).getDistance()<13f } }>path.size*.17f }) continue
         lines.add(path)
-        for (i in ids) for (y in -7..7) for (x in -7..7) used[i+x+y*n] = true
-        if (lines.size==8) break
+        if (lines.size==3) break
     }
     return lines
 }
-
 // Five directions, followed by up to three stylised seven-point polylines.
 // Quantise to a 32 x 32 grid; neither the photograph nor a dense palm map is exported.
 internal fun crystalPattern(points: List<Offset>, paths: List<List<Offset>>): List<Int> {
@@ -97,7 +123,13 @@ internal fun crystalPattern(points: List<Offset>, paths: List<List<Offset>>): Li
         val angle = atan2(side*(up.x*finger.y-up.y*finger.x),up.x*finger.x+up.y*finger.y)
         result += quantize(.5f+angle/2.6f)
     }
-    for (path in paths.sortedByDescending { it.size }.take(3)) {
+    return result + encodeCurves(paths)
+}
+
+internal fun encodeCurves(paths:List<List<Offset>>):List<Int> {
+    val result = mutableListOf<Int>()
+    fun quantize(t:Float) = (t*31).roundToInt().coerceIn(0,31)
+    for (path in paths.filter { it.size>=2 }.take(3)) {
         for (i in 0..6) {
             val p = path[(i*(path.size-1)/6f).roundToInt()]
             result += quantize(p.x/223f)

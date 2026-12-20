@@ -2,7 +2,7 @@
 
 Instrumento de cristales para Android. Cada frase determina una forma, un color y varios modos acústicos. La bóveda se guarda en el dispositivo.
 
-## Cristal de la palma 2.4
+## Cristal de la palma 2.5
 
 Escanea la mano o elige una foto, revisa los trazos y añade tu nacimiento. Pulsa **Dar vida a mi cristal**. Las cinco puntas se inclinan según la dirección de cada dedo respecto a la muñeca. Hasta tres pliegues largos se representan con vetas doradas sobre las facetas. Si no se detecta ninguno, puedes repetir la captura o crear la pieza sin esas vetas.
 
@@ -16,7 +16,7 @@ En la Bóveda Celestial encontrarás seis minerales, incluido el nuevo cristal d
 
 En **Crear con la cámara**, muestra la palma abierta con luz lateral suave durante al menos 3,2 segundos. La lectura necesita siete muestras válidas como mínimo. Si la mano se aparta, vuelve a empezar. También puedes usar una foto de la galería.
 
-**Tu palma** muestra la fotografía encuadrada desde la muñeca hasta los dedos. Los trazos dorados siguen pliegues largos detectados entre la muñeca y el nacimiento de los dedos. Pulsa **Ver original** para comprobarlos y **Ampliar palma** para ver el detalle. Desliza horizontalmente para inclinar la foto sobre una malla curva. La inclinación es un efecto visual. La detección depende de la luz y el enfoque y puede omitir líneas débiles o marcar sombras. Si faltan trazos, vuelve a leer la mano con luz lateral suave.
+**Tu palma** muestra la fotografía encuadrada desde la muñeca hasta los dedos. Los trazos dorados siguen pliegues largos detectados entre la muñeca y el nacimiento de los dedos. Pulsa **Original** para comprobarlos y **Ampliar** para ver el detalle. En **Editar** puedes tocar un trazo para borrarlo o dibujar con el dedo sobre un pliegue. **Restablecer** recupera los trazos automáticos. Pulsa **Listo** para volver a la vista completa. Las vetas doradas se crean a partir de los trazos seleccionados, con un máximo de tres. Desliza horizontalmente para inclinar la foto sobre una malla curva. La inclinación es un efecto visual. La detección depende de la luz y el enfoque y puede omitir líneas débiles o marcar sombras. Si faltan trazos, vuelve a leer la mano con luz lateral suave.
 
 Las imágenes y el mapa de pliegues se procesan en memoria. La receta conserva las proporciones, cuatro medidas de contraste y el patrón simplificado de la mano. El código de recuperación reconstruye la pieza sin incluir la fotografía ni la malla de la palma.
 

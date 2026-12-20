@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -17,7 +19,11 @@ import kotlin.math.*
 private const val N = 224
 class PalmSurface(val pixels: IntArray, val folds: FloatArray, val bands: List<Int>, val detail: Float,
     val photo: Bitmap? = null, val lines: List<List<Offset>> = emptyList(),
-    val focus: Offset = Offset.Zero, val span: Float = 1f, val pattern: List<Int> = emptyList())
+    val focus: Offset = Offset.Zero, val span: Float = 1f, val pattern: List<Int> = emptyList(),
+    val toGrid: (Offset) -> Offset = { it }) {
+    fun recipe(chosen:List<List<Offset>>): List<Int> =
+        pattern.take(5) + encodeCurves(chosen.map { line -> line.map(toGrid) })
+}
 
 // Sample the interior between the wrist and metacarpals in hand-relative coordinates.
 internal fun palmSurface(image: Bitmap, p: List<Offset>): PalmSurface? {
@@ -73,7 +79,18 @@ internal fun palmSurface(image: Bitmap, p: List<Offset>): PalmSurface? {
         val delta = map(corner)-focus
         max(abs(delta.x),abs(delta.y))
     }*2.15f
-    return PalmSurface(pixels,measured.folds,measured.bands,measured.detail,photo,lines,focus,span,crystalPattern(p,traces))
+    // Invert the sampling transform for user corrections in photo coordinates.
+    fun cross(a: Offset,b: Offset) = a.x*b.y-a.y*b.x
+    val determinant = cross(axis,lateral)
+    if (abs(determinant)<1f) return null
+    val wrist = p[0]
+    fun grid(pt:Offset):Offset {
+        val delta = Offset(left+pt.x*(right-left)/photo.width,top+pt.y*(bottom-top)/photo.height)-wrist
+        val t = cross(delta,lateral)/determinant
+        val u = cross(axis,delta)/determinant
+        return Offset((u/(.58f+.40f*t.coerceIn(0f,1f))+.5f)*223f,(.99f-t)*223f/.86f)
+    }
+    return PalmSurface(pixels,measured.folds,measured.bands,measured.detail,photo,lines,focus,span,crystalPattern(p,traces),::grid)
 }
 
 // A crease must be darker than BOTH banks. This rejects uniform shadows and ramps.
@@ -103,10 +120,13 @@ internal fun measureFolds(gray: FloatArray, pixels: IntArray): PalmSurface {
 
 /** The photo and all trace vertices share one coordinate system, including on zoom. */
 @Composable
-fun PalmRelief(surface: PalmSurface) {
+fun PalmRelief(surface: PalmSurface, lines: List<List<Offset>>, onChange: (List<List<Offset>>) -> Unit) {
     val photo = surface.photo ?: return
     var traced by remember(surface) { mutableStateOf(true) }
     var zoom by remember(surface) { mutableStateOf(false) }
+    var editing by remember(surface) { mutableStateOf(false) }
+    var drawing by remember(surface) { mutableStateOf(emptyList<Offset>()) }
+    var feedback by remember(surface) { mutableStateOf("") }
     val reveal = remember(surface) { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(surface) { reveal.animateTo(1f,androidx.compose.animation.core.tween(1200)) }
     val fit = androidx.compose.animation.core.animateFloatAsState(if (zoom) 1f else 0f,label="Palma")
@@ -114,17 +134,53 @@ fun PalmRelief(surface: PalmSurface) {
     val mesh = remember { FloatArray(65*65*2) }
     val paint = remember { android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG) }
     val bitmap = remember(photo) { photo.asImageBitmap() }
-    Canvas(Modifier.fillMaxWidth().height(390.dp).pointerInput(surface) {
+    val gestures = if (!editing) Modifier.pointerInput(surface) {
         detectHorizontalDragGestures { change, dx ->
             change.consume()
             tilt = (tilt + dx*2f/size.width).coerceIn(-.72f,.72f)
         }
-    }.clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))) {
+    } else Modifier.pointerInput(surface,lines) {
+        detectTapGestures { point ->
+            val scale = min(size.width,size.height)/surface.span
+            val target = surface.focus + (point-Offset(size.width*.5f,size.height*.5f))/scale
+            val closest = lines.minByOrNull { line -> line.minOf { (it-target).getDistance() } }
+            if (closest != null && closest.any { (it-target).getDistance()*scale < 18.dp.toPx() }) {
+                onChange(lines.filterNot { it===closest })
+                feedback = ""
+            }
+        }
+    }.pointerInput(surface,lines) {
+        val scale = min(size.width,size.height)/surface.span
+        fun toPhoto(pos: Offset) = surface.focus + (pos-Offset(size.width*.5f,size.height*.5f))/scale
+        detectDragGestures(
+            onDragStart = { pos -> drawing = listOf(toPhoto(pos)); feedback = "" },
+            onDragCancel = { drawing = emptyList() },
+            onDragEnd = {
+                val path = drawing.filter { pt ->
+                    val q = surface.toGrid(pt)
+                    q.x in 0f..223f && q.y in 0f..223f
+                }
+                when {
+                    lines.size>=3 -> feedback = "Toca una línea para quitarla antes de añadir otra."
+                    path.size<3 || (path.last()-path.first()).getDistance()<surface.span*.12f ->
+                        feedback = "Traza un pliegue más largo dentro de la palma."
+                    else -> onChange(lines+listOf(path))
+                }
+                drawing = emptyList()
+            }
+        ) { change, _ ->
+            change.consume()
+            val point = toPhoto(change.position)
+            if (drawing.isEmpty() || (point-drawing.last()).getDistance()*scale>2f) drawing = drawing + point
+        }
+    }
+    Canvas(Modifier.fillMaxWidth().height(390.dp).then(gestures).clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))) {
+        val amount = if (editing) 1f else fit.value
         val full = min(size.width/photo.width,size.height/photo.height)
         val focus = surface.focus
-        val scale = full + (size.minDimension / surface.span - full)*fit.value
+        val scale = full + (size.minDimension / surface.span - full)*amount
         val offset = center - androidx.compose.ui.geometry.lerp(
-            Offset(photo.width*.5f,photo.height*.5f),focus,fit.value)*scale
+            Offset(photo.width*.5f,photo.height*.5f),focus,amount)*scale
         drawRect(Color(0xff100c18))
         // A shallow curved surface centred on the palm. Apply the same projection to every stroke.
         val ca = cos(tilt)
@@ -148,8 +204,8 @@ fun PalmRelief(surface: PalmSurface) {
             }
             drawContext.canvas.nativeCanvas.drawBitmapMesh(photo,64,64,mesh,0,null,0,paint)
         }
-        if (traced) for (line in surface.lines) {
-            val count = (line.size*reveal.value).roundToInt()
+        if (traced) for (line in if (drawing.isEmpty()) lines else lines+listOf(drawing)) {
+            val count = (line.size*(if(editing) 1f else reveal.value)).roundToInt()
             if (count < 2) continue
             fun xy(i:Int) = project(line[i])
             val path = Path()
@@ -157,21 +213,27 @@ fun PalmRelief(surface: PalmSurface) {
             for (i in 1 until count-1) {
                 val control = xy(i)
                 val mid = (control+xy(i+1))*.5f
-                path.quadraticBezierTo(control.x,control.y,mid.x,mid.y)
+                path.quadraticTo(control.x,control.y,mid.x,mid.y)
             }
             path.lineTo(xy(count-1).x,xy(count-1).y)
             fun stroke(width:Float) = androidx.compose.ui.graphics.drawscope.Stroke(
                 width.dp.toPx(),cap=StrokeCap.Round,join=StrokeJoin.Round)
-            drawPath(path,Color(0xAA421E33),style=stroke(3.2f))
-            drawPath(path,Color(0xFFFFDC86),style=stroke(1.55f))
+            drawPath(path,Color(0x77381B20),style=stroke(2.4f))
+            drawPath(path,Color(0xFFFFE6A1),style=stroke(1.25f))
         }
     }
     Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly) {
-        TextButton({tilt = 0f; traced = !traced},enabled=surface.lines.isNotEmpty()) {
-            Text(if(traced) "Ver original" else "Ver trazos")
+        if (editing) {
+            TextButton({onChange(surface.lines); feedback=""}) { Text("Restablecer") }
+            Button({editing=false; zoom=false; feedback=""}) { Text("Listo") }
+        } else {
+            TextButton({tilt = 0f; traced = !traced},enabled=lines.isNotEmpty()) {
+                Text(if(traced) "Original" else "Trazos")
+            }
+            TextButton({tilt = 0f; zoom = !zoom}) { Text(if(zoom) "Ver mano" else "Ampliar") }
+            OutlinedButton({tilt=0f; zoom=true; traced=true; editing=true}) { Text("Editar") }
         }
-        TextButton({tilt = 0f; zoom = !zoom}) { Text(if(zoom) "Mano completa" else "Ampliar palma") }
     }
-    if (surface.lines.isEmpty()) Hint("No hay pliegues claros. Repite con luz lateral suave y la mano enfocada.")
-    else Hint("Dorado · Pliegues detectados. Desliza para inclinar la vista.")
+    if (editing) Hint(feedback.ifEmpty { "Toca un trazo para borrarlo o dibuja sobre un pliegue. Máximo tres." })
+    else if (lines.isEmpty()) Hint("Sin trazos claros. Puedes dibujarlos en Editar o repetir la toma con luz lateral.")
 }
