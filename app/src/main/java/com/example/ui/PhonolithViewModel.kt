@@ -1,6 +1,9 @@
 package com.example.ui
 
 import android.app.Application
+import com.example.genesis.*
+import com.example.audio.Music
+import com.example.domain.Rite
 import android.os.SystemClock
 import com.example.domain.Breath
 import android.content.Context
@@ -38,13 +41,20 @@ import java.io.FileOutputStream
 import kotlin.math.hypot
 
 enum class AppDestination {
-    STUDIO,
+    STUDIO, WORLDS, RITUALS,
     FORGE,
     VAULT
 }
 
 @Immutable
 data class PhonolithUiState(
+    val ready:Boolean=false,
+    val intro:Boolean=false,
+    val origin:Origin?=null,
+    val sky:Sky?=null,
+    val rite:Rite=Rite.BREATH,
+    val thought:String="",
+    val scene: com.example.gl.CutScene = com.example.gl.CutScene(),
     val destination: AppDestination = AppDestination.STUDIO,
     val specimens: List<PhonolithSpecimen> = emptyList(),
     val activeSpecimenId: String = "",
@@ -106,11 +116,31 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
     private var nextShockwaveId = 1L
     private var nextSnapshotId = 1L
     private var cleaveGeneration = 1
+    private val history = ArrayDeque<List<CrystalShard>>()
+    private var cutting = false
+    fun undo() {
+        val old = history.removeLastOrNull() ?: return
+        if(old.first().id.startsWith(_uiState.value.activeSpecimenId+"_whole"))
+            _uiState.update { it.copy(shards=old) }
+    }
+
 
     init {
+        _uiState.value.scene.move = { id, dx, dy ->
+            _uiState.update { st -> st.copy(shards=st.shards.map {
+                if(it.id != id) it else it.copy(offsetX=(it.offsetX+dx).coerceIn(-0.88f,0.88f),
+                    offsetY=(it.offsetY+dy).coerceIn(-0.88f,0.88f))
+            }) }
+        }
         observePersistentVault()
         startTelemetryLoop()
-        runIntroSequence()
+        Music.init(application)
+        _uiState.value.scene.reduced=prefs.getBoolean("reduced",false)
+        viewModelScope.launch {
+            val origin=withContext(Dispatchers.IO) { runCatching { OriginStore(application).load() }.getOrNull() }
+            if(origin!=null) install(origin,false)
+            _uiState.update { it.copy(ready=true,intro=origin==null && !prefs.getBoolean("guest",false)) }
+        }
     }
 
     private fun createInitialState(): PhonolithUiState {
@@ -135,9 +165,10 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
             withContext(Dispatchers.IO) {
                 repository.seedStartersIfEmpty()
             }
-            repository.allSpecimens.collect { savedList ->
-                if (savedList.isEmpty()) return@collect
+            repository.allSpecimens.collect { records ->
                 _uiState.update { current ->
+                    val savedList=listOfNotNull(current.origin?.stone())+records
+                    if(savedList.isEmpty()) return@update current
                     val resolvedActive = savedList.firstOrNull { it.id == current.activeSpecimenId }
                         ?: savedList.first()
                     val resolvedAlpha = savedList.firstOrNull { it.id == current.forgeAlphaId }?.id
@@ -158,15 +189,37 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private fun runIntroSequence() {
-        viewModelScope.launch {
-            val steps = 22
-            for (i in 1..steps) {
-                _uiState.update { it.copy(introProgress = i / steps.toFloat()) }
-                delay(28L)
-            }
-            _uiState.update { it.copy(introProgress = 1f) }
+    fun guest() {
+        prefs.edit().putBoolean("guest",true).apply()
+        _uiState.update { it.copy(intro=false) }
+    }
+    fun reduced(value:Boolean) {
+        prefs.edit().putBoolean("reduced",value).apply()
+        _uiState.value.scene.reduced=value
+    }
+    suspend fun install(origin:Origin,save:Boolean=true) {
+        val ctx=getApplication<Application>()
+        val sky=withContext(Dispatchers.IO) {
+            val result=ctx.assets.open("stars.tsv").bufferedReader().useLines { origin.sky(it) }
+            if(save) OriginStore(ctx).save(origin)
+            result
         }
+        val s=origin.stone()
+        history.clear()
+        _uiState.update { it.copy(origin=origin,sky=sky,activeSpecimenId=s.id,
+            specimens=listOf(s)+it.specimens.filterNot { old -> old.id.startsWith("natal_") },
+            shards=listOf(PhoneticCrystallizer.createWholeShard(s)),intro=false,
+            lastStruckFrequencyHz=s.fundamentalHz,destination=AppDestination.STUDIO,
+            backdrop=if(save) ChamberBackdrop.NATIVUS else it.backdrop) }
+        if(save) {
+            selectBackdrop(ChamberBackdrop.NATIVUS)
+            audioEngine.triggerCrystallizeChime(s.acousticModes)
+        }
+    }
+
+    fun ritualNote(n:Int) {
+        val stone=_uiState.value.activeSpecimen ?: return
+        audioEngine.strikeCrystal(stone.acousticModes,floatArrayOf(1f,1.125f,1.25f,1.5f,1.67f,2f)[n%6],7f,0.2f,0.29f)
     }
 
     fun onHostResume() {
@@ -218,6 +271,7 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectBackdrop(backdrop: ChamberBackdrop) {
         prefs.edit().putInt("backdrop_idx", backdrop.ordinal).apply()
+        Music.mix.update { it.copy(world=backdrop.shaderIndex) }
         _uiState.update { it.copy(backdrop = backdrop) }
     }
 
@@ -226,21 +280,31 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
     private fun stopBreathing() {
         breathingJob?.cancel()
         breathingJob = null
-        _uiState.update { it.copy(breath = null) }
+        _uiState.update { it.copy(breath = null,thought="") }
     }
 
     fun toggleBreathing() {
         if (_uiState.value.breath != null) return stopBreathing()
-        val specimen = _uiState.value.activeSpecimen ?: return
+        startRite(Rite.BREATH,1)
+    }
+    fun startRite(rite:Rite,minutes:Int,thought:String="",rise:Int=4,fall:Int=6) {
+        stopBreathing()
+        val specimen=_uiState.value.activeSpecimen ?: return
+        val duration=if(minutes==0) Long.MAX_VALUE else minutes*60000L
         audioEngine.stopBow()
+        _uiState.update { it.copy(rite=rite,thought=thought,destination=AppDestination.STUDIO) }
+        if(rite==Rite.NIGHT || rite==Rite.ORBIT) {
+            Music.mix.update { it.copy(minutes=minutes,space=if(rite==Rite.NIGHT) com.example.audio.Space.SLEEP else com.example.audio.Space.ORBIT) }
+            if(!_uiState.value.muted) Music.play(getApplication<Application>(),specimen)
+        }
         breathingJob = viewModelScope.launch {
             val start = SystemClock.elapsedRealtime()
             var lastInhale: Boolean? = null
             while (isActive) {
                 val elapsed = SystemClock.elapsedRealtime() - start
-                if (elapsed >= Breath.DURATION) break
-                val breath = Breath(elapsed)
-                if (lastInhale != breath.inhale) {
+                if (elapsed >= duration) break
+                val breath = Breath(elapsed,duration,rise*1000,fall*1000)
+                if (rite in listOf(Rite.BREATH,Rite.BLOOM,Rite.GARDEN) && lastInhale != breath.inhale) {
                     audioEngine.strikeCrystal(specimen.acousticModes, breath.pitch,
                         specimen.mohsHardness, 0.1f, 0.32f)
                     lastInhale = breath.inhale
@@ -248,7 +312,7 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update { it.copy(breath = breath) }
                 delay(32)
             }
-            _uiState.update { it.copy(breath = null) }
+            _uiState.update { it.copy(breath = null,thought="") }
         }
     }
 
@@ -268,6 +332,7 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleMute() {
         val nextMuted = !_uiState.value.muted
+        if(nextMuted) Music.stop()
         audioEngine.setMuted(nextMuted)
         _uiState.update { it.copy(muted = nextMuted) }
     }
@@ -347,6 +412,7 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
     fun selectSpecimen(specimenId: String, navigateToStudio: Boolean = true) {
         val specimen = _uiState.value.specimens.firstOrNull { it.id == specimenId } ?: return
         audioEngine.stopBow()
+        history.clear()
         cleaveGeneration = 1
         _uiState.update {
             it.copy(
@@ -364,7 +430,7 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun deleteSpecimen(specimenId: String) {
         val current = _uiState.value
-        if (current.specimens.size <= 1) return
+        if (specimenId.startsWith("natal_") || current.specimens.size <= 1) return
         viewModelScope.launch(Dispatchers.IO) {
             repository.deleteById(specimenId)
         }
@@ -374,13 +440,8 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
         val state = _uiState.value
         val specimen = state.activeSpecimen ?: return
 
-        val hitShard = state.shards.firstOrNull { shard ->
-            PhoneticCrystallizer.isPointInsideShard(normalizedPoint, shard)
-        } ?: state.shards.minByOrNull { shard ->
-            val worldC = PhoneticCrystallizer.shardLocalToWorld(shard.centroid, shard)
-            hypot(normalizedPoint.x - worldC.x, normalizedPoint.y - worldC.y)
-        } ?: return
-
+        val hitId=if(state.isCleaved) state.scene.hit(normalizedPoint) else null
+        val hitShard=state.shards.firstOrNull { !state.isCleaved || it.id==hitId } ?: return
         val worldCenter = PhoneticCrystallizer.shardLocalToWorld(hitShard.centroid, hitShard)
         val distFromCenter = hypot(normalizedPoint.x - worldCenter.x, normalizedPoint.y - worldCenter.y)
         val veinBandShift = 1f + ((-normalizedPoint.y).coerceIn(-0.45f, 0.45f) * 0.24f)
@@ -437,9 +498,8 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
         val state = _uiState.value
         val specimen = state.activeSpecimen ?: return
 
-        val hoveredShard = state.shards.firstOrNull {
-            PhoneticCrystallizer.isPointInsideShard(normalizedPoint, it)
-        } ?: state.shards.firstOrNull() ?: return
+        val hitId=if(state.isCleaved) state.scene.hit(normalizedPoint) else null
+        val hoveredShard=state.shards.firstOrNull { !state.isCleaved || it.id==hitId } ?: return audioEngine.stopBow()
 
         val brightness = ((normalizedPoint.x + 1f) * 0.5f).coerceIn(0.15f, 1f)
         val pitchShift = hoveredShard.pitchMultiplier * (1f + (-normalizedPoint.y * 0.16f))
@@ -483,56 +543,41 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
 
         _uiState.update { it.copy(cleaveLineStart = null, cleaveLineEnd = null) }
         if (start == null || end == null || specimen == null) return
-        if (state.shards.size >= 4) {
-            onCrystalStrike(Vec2((start.x + end.x) * 0.5f, (start.y + end.y) * 0.5f))
-            return
-        }
-
-        var didCleave = false
-        val updatedShards = mutableListOf<CrystalShard>()
-        var pitchA = 1.2f
-        var pitchB = 1.4f
-
-        for (shard in state.shards) {
-            if (!didCleave && updatedShards.size + 2 <= 4) {
-                val split = PhoneticCrystallizer.cleaveShard(
-                    shard = shard,
-                    cutStartWorld = start,
-                    cutEndWorld = end,
-                    specimen = specimen,
-                    nextGeneration = cleaveGeneration++
-                )
-                if (split != null) {
-                    updatedShards.add(split.first)
-                    updatedShards.add(split.second)
-                    pitchA = split.first.pitchMultiplier
-                    pitchB = split.second.pitchMultiplier
-                    didCleave = true
-                    continue
+        if (cutting) return
+        if (state.shards.size >= 8) return showTransientBanner("Ocho piezas · Recócelas para seguir")
+        val frame=state.scene.frame
+        cutting=true
+        viewModelScope.launch {
+            try {
+                val result=withContext(Dispatchers.Default) {
+                    val targets=(0..32).mapNotNull { i ->
+                        val p=Vec2(start.x+(end.x-start.x)*i/32f,start.y+(end.y-start.y)*i/32f)
+                        frame.minByOrNull { it.depth(p) }?.takeIf { it.depth(p).isFinite() }
+                    }.groupingBy { it }.eachCount().entries.sortedByDescending { it.value }
+                    targets.firstNotNullOfOrNull { (view,_) ->
+                        state.shards.find { it.id==view.id }?.let { piece ->
+                            view.split(piece,start,end)?.let { piece.id to it }
+                        }
+                    }
                 }
-            }
-            updatedShards.add(shard)
-        }
-
-        if (didCleave) {
-            audioEngine.triggerCleavageCrack(specimen.acousticModes, pitchA, pitchB)
-            haptics.pulseFracture()
-            val mid = Vec2((start.x + end.x) * 0.5f, (start.y + end.y) * 0.5f)
-            val now = System.currentTimeMillis()
-            val wave = ShockwaveEvent(nextShockwaveId++, mid.x, mid.y, specimen.secondaryAccentArgb, now, 1.5f)
-            _uiState.update { current ->
-                current.copy(
-                    shards = updatedShards,
-                    shockwaves = (current.shockwaves + wave).takeLast(12),
-                    lastStruckFrequencyHz = specimen.fundamentalHz * pitchA,
-                    annealFlash = 0.72f
-                )
-            }
+                val now=_uiState.value
+                if(now.activeSpecimenId!=specimen.id || now.destination!=AppDestination.STUDIO ||
+                    now.shards.map{it.id}!=state.shards.map{it.id}) return@launch
+                if(result==null) return@launch showTransientBanner("Traza una línea que atraviese el cristal")
+                val (id,parts)=result
+                history.addLast(state.shards)
+                val updated=state.shards.flatMap { if(it.id==id) parts else listOf(it) }
+                _uiState.update { it.copy(shards=updated,annealFlash=0.36f,
+                    lastStruckFrequencyHz=specimen.fundamentalHz*parts.first().pitchMultiplier) }
+                audioEngine.triggerCleavageCrack(specimen.acousticModes,parts[0].pitchMultiplier,parts[1].pitchMultiplier)
+                haptics.pulseFracture()
+            } finally { cutting=false }
         }
     }
 
     fun annealShards() {
         val specimen = _uiState.value.activeSpecimen ?: return
+        history.clear()
         cleaveGeneration = 1
         audioEngine.triggerCrystallizeChime(specimen.acousticModes)
         haptics.pulseForgeComplete()
@@ -572,6 +617,7 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
         val draft = _uiState.value.crystallizeDraft.trim()
         if (draft.isBlank()) return
         val newSpecimen = PhoneticCrystallizer.crystallize(draft)
+        history.clear()
         cleaveGeneration = 1
         viewModelScope.launch(Dispatchers.IO) {
             repository.save(newSpecimen)
@@ -640,6 +686,7 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
             withContext(Dispatchers.IO) {
                 repository.save(hybrid)
             }
+            history.clear()
             cleaveGeneration = 1
             _uiState.update { current ->
                 current.copy(

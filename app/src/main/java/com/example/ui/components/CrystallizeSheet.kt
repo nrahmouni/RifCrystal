@@ -1,6 +1,8 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -59,6 +61,7 @@ fun CrystallizeSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .imePadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
         ) {
@@ -75,6 +78,11 @@ fun CrystallizeSheet(
 
             Spacer(modifier = Modifier.height(16.dp))
 
+            val forms=listOf("Cuarzo", "Diamante", "Esmeralda", "Zafiro", "Rubí", "Oro")
+            com.example.genesis.Choice(forms,forms.indexOfFirst { draftText.startsWith(it) }) { index ->
+                val words=forms.fold(draftText) { text, form -> text.removePrefix(form).trimStart() }
+                onDraftChange(forms[index]+" "+words)
+            }
             OutlinedTextField(
                 value = draftText,
                 onValueChange = onDraftChange,

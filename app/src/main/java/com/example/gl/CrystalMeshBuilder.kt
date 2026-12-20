@@ -8,6 +8,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -35,7 +36,14 @@ object CrystalMeshBuilder {
                 specimen.forgeTempCelsius.hashCode()
         )
         val verts = ArrayList<Float>(45000)
-        val sides = if (specimen.crystalSystem == CrystalSystem.CUBIC) 4 else specimen.crystalSystem.vertexCount
+        val title=specimen.sourceText.lowercase()
+        val step="esmeralda" in title || "zafiro" in title
+        val gold=Regex("""\b(oro|dorad[oa])\b""").containsMatchIn(title)
+        if(step || "diamante" in title || "joya" in title || "rubí" in title || gold) {
+            gem(verts,1.19f,0.12f,step,gold)
+            return pack(verts)
+        }
+        val sides = if ("cuarzo" in title) 6 else if (specimen.crystalSystem == CrystalSystem.CUBIC) 4 else specimen.crystalSystem.vertexCount
         val crown = when (specimen.crystalSystem) {
             CrystalSystem.CUBIC -> 0.045f
             CrystalSystem.TRIGONAL -> 0.22f
@@ -55,11 +63,23 @@ object CrystalMeshBuilder {
         }
 
         // A broad central prism, an asymmetric fan, and two generations of small druzy tips.
+        if (specimen.genes.size==11) {
+            gem(verts,0.81f,-0.73f,false,false)
+            for(i in 0..4) {
+                val finger=specimen.genes[i]/255f
+                val spread=specimen.genes[5]/255f
+                val side=i-2
+                val angle=if(side<0) 3.14f+side*0.26f else side*0.27f
+                grow(angle, abs(side)*0.27f, abs(side)*(0.12f+spread*0.18f),
+                    1.10f+finger*0.88f+0.28f*(1f-abs(side)*0.5f),0.23f+finger*0.13f)
+            }
+        } else {
         grow(3.35f, 0.11f, 0.12f, 2.19f, 0.39f + random.nextFloat() * 0.08f)
         for (i in 0..6) {
             val angle = tau * i / 7f + random.nextFloat() * 0.32f
             val h = 1.03f + random.nextFloat() * 0.63f - sin(angle) * 0.24f
             grow(angle, 0.49f, 0.24f + random.nextFloat() * 0.39f, h, h * 0.19f)
+        }
         }
         repeat(if (miniature) 0 else 39) {
             val h = 0.22f + random.nextFloat() * 0.55f
@@ -93,7 +113,38 @@ object CrystalMeshBuilder {
         return pack(verts)
     }
 
-    private fun pack(verts: List<Float>): CrystalMeshData {
+    // Crown, girdle and pavilion. Adjacent rings share their true 3D seam vertices.
+    private fun gem(out:MutableList<Float>, radius:Float, centerY:Float, step:Boolean,
+                    gold:Boolean, n:Int=if(step) 8 else 16) {
+        val levels=if(step) listOf(0.65f to .49f, .52f to .69f, .36f to .84f, .19f to 1f,
+            .13f to 1f,-.21f to .74f,-.55f to .42f) else listOf(
+            .56f to .52f,.42f to .78f,.15f to 1f,.09f to 1f,-.36f to .57f)
+        val rings=levels.mapIndexed { level,(y,r) ->
+            Array(n) { i ->
+                val angle=(i+if(!step && level in listOf(1,4)) .5f else 0f)*2f*PI.toFloat()/n
+                val x=if(step) listOf(.92f,.65f,-.65f,-.92f,-.92f,-.65f,.65f,.92f)[i] else cos(angle)
+                val z=if(step) listOf(.46f,.68f,.68f,.46f,-.46f,-.68f,-.68f,-.46f)[i] else sin(angle)
+                val h=y+if(!step && level==1 && i%2==0) .06f else 0f
+                floatArrayOf(x*r*radius,centerY+h*radius,z*r*radius)
+            }
+        }
+        val table=floatArrayOf(0f,centerY+levels.first().first*radius,0f)
+        val tip=floatArrayOf(0f,centerY-.91f*radius,0f)
+        val material=if(gold) -3f else 0.1f
+        for(i in 0 until n) {
+            val j=(i+1)%n
+            emitTriangle(out,table,rings.first()[j],rings.first()[i],material)
+            for(k in 1 until rings.size) {
+                val a=rings[k-1]; val b=rings[k]
+                val mat=if(k==rings.size-2 && step || k==3 && !step) -3f else material
+                emitTriangle(out,a[i],a[j],b[i],mat)
+                emitTriangle(out,b[i],a[j],b[j],mat)
+            }
+            emitTriangle(out,tip,rings.last()[i],rings.last()[j],material)
+        }
+    }
+
+    internal fun pack(verts: List<Float>): CrystalMeshData {
         val floatArray = verts.toFloatArray()
         val buffer = ByteBuffer.allocateDirect(floatArray.size * 4)
             .order(ByteOrder.nativeOrder())
@@ -190,7 +241,7 @@ object CrystalMeshBuilder {
         return floatArrayOf(x2 + ox, y2 + oy, z1 + oz)
     }
 
-    private fun emitTriangle(
+    internal fun emitTriangle(
         out: MutableList<Float>,
         a: FloatArray,
         b: FloatArray,

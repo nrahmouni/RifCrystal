@@ -26,6 +26,7 @@ data class SpecimenEntity(
     val betaParentId: String?,
     val forgePressureGpa: Float?,
     val forgeTempCelsius: Int?,
+    val originalHz: Float? = null,
     val createdAtMs: Long
 )
 
@@ -47,7 +48,7 @@ interface SpecimenDao {
     suspend fun deleteById(id: String)
 }
 
-@Database(entities = [SpecimenEntity::class], version = 1, exportSchema = false)
+@Database(entities = [SpecimenEntity::class], version = 2, exportSchema = false)
 abstract class PhonolithDatabase : RoomDatabase() {
     abstract fun specimenDao(): SpecimenDao
 
@@ -60,7 +61,11 @@ abstract class PhonolithDatabase : RoomDatabase() {
                     context.applicationContext,
                     PhonolithDatabase::class.java,
                     "phonolith_vault.db"
-                ).fallbackToDestructiveMigration(true)
+                ).addMigrations(object: androidx.room.migration.Migration(1,2) {
+                    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                        db.execSQL("ALTER TABLE specimens ADD COLUMN originalHz REAL")
+                    }
+                })
                     .build()
                     .also { instance = it }
             }
@@ -94,6 +99,7 @@ class SpecimenRepository(private val dao: SpecimenDao) {
 
     private fun PhonolithSpecimen.toEntity(): SpecimenEntity = SpecimenEntity(
         id = id,
+        originalHz = fundamentalHz,
         sourceText = sourceText,
         isHybrid = isHybrid,
         alphaSourceText = parentTexts.getOrNull(0),
@@ -109,12 +115,16 @@ class SpecimenRepository(private val dao: SpecimenDao) {
         if (isHybrid && alphaSourceText != null && betaSourceText != null) {
             val alpha = PhoneticCrystallizer.crystallize(alphaSourceText, fixedId = alphaParentId)
             val beta = PhoneticCrystallizer.crystallize(betaSourceText, fixedId = betaParentId)
-            return PhoneticCrystallizer.alloySpecimens(
+            val alloy=PhoneticCrystallizer.alloySpecimens(
                 alpha = alpha,
                 beta = beta,
                 pressureGpa = forgePressureGpa ?: 5.4f,
                 tempCelsius = forgeTempCelsius ?: 820
-            ).copy(
+            )
+            val root=originalHz ?: alloy.fundamentalHz
+            return alloy.copy(
+                fundamentalHz=root,
+                acousticModes=alloy.acousticModes.map { it.copy(frequencyHz=it.frequencyHz*root/alloy.fundamentalHz) },
                 id = id,
                 parentIds = listOfNotNull(alphaParentId, betaParentId),
                 createdAtMs = createdAtMs

@@ -55,6 +55,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.audio.Music
+import com.example.domain.Rite
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.outlined.Tune
 import com.example.domain.PhonolithSpecimen
 import com.example.domain.StudioTool
 import com.example.domain.TiltVector
@@ -93,6 +100,8 @@ import kotlin.math.sin
 
 @Composable
 fun StudioScreen(
+    onPanel:(Int)->Unit,
+    onRitualNote:(Int)->Unit,
     state: PhonolithUiState,
     tilt: TiltVector,
     onToggleBreathing: () -> Unit,
@@ -110,10 +119,13 @@ fun StudioScreen(
     onCleaveMove: (Vec2) -> Unit,
     onCleaveEnd: () -> Unit,
     onAnneal: () -> Unit,
+    onUndo: () -> Unit,
     onOpenCrystallize: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val specimen = state.activeSpecimen ?: return
+    val ctx=LocalContext.current
+    val playing by Music.playing.collectAsState()
     val accent = Color(specimen.primaryAccentArgb)
     val breath = state.breath
     val subtitleType = if (specimen.isHybrid) "Aleación metamórfica" else "Cristal acústico · ${if (specimen.id == "starter_obsidiana") "Cuarzo" else specimen.crystalSystem.displayName}"
@@ -188,6 +200,7 @@ fun StudioScreen(
                             modifier = Modifier.size(21.dp))
                     }
                     DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        DropdownMenuItem(text={Text("Mi cristal · QR")},onClick={expanded=false;onPanel(1)})
                         DropdownMenuItem(
                             text = { Text(stringResource(R.string.action_snapshot), color = CopperGold) },
                             onClick = { expanded = false; onCapture() }
@@ -233,7 +246,7 @@ fun StudioScreen(
 
             // 2. Centered Editorial Serif Title & Italic Subtitle
             Text(
-                text = when (breath?.inhale) {
+                text = if(breath!=null && state.rite!=Rite.BREATH) state.rite.label else when (breath?.inhale) {
                     true -> "Inspira"
                     false -> "Espira"
                     null -> specimen.mineralName
@@ -275,8 +288,9 @@ fun StudioScreen(
                 contentAlignment = Alignment.Center
             ) {
                 CelestialCrystalViewport(
+                    scene = state.scene,
                     modifier = Modifier.fillMaxSize(),
-                    backdrop = state.backdrop,
+                    backdrop = if(breath!=null) state.rite.world else state.backdrop,
                     snapshotRequestId = state.snapshotRequestId,
                     onSnapshotCaptured = onCaptured,
                     keepAwake = breath != null,
@@ -297,6 +311,9 @@ fun StudioScreen(
                     onCleaveEnd = onCleaveEnd
                 )
 
+                if(breath!=null) com.example.genesis.Ritual(breath,state.rite,state.thought,onRitualNote)
+                if (breath == null && !state.isCleaved) androidx.compose.material3.TextButton(
+                    onClick={onPanel(1)},modifier=Modifier.align(Alignment.BottomStart)) {Text("✧  Mi cristal",color=CopperGold)}
                 if (breath == null && !state.isCleaved) {
                     Surface(
                         onClick = onToggleBreathing,
@@ -315,6 +332,9 @@ fun StudioScreen(
                     }
                 }
 
+                if(state.isCleaved) androidx.compose.material3.TextButton(onClick=onUndo,modifier=Modifier.align(Alignment.TopStart)) {
+                    Text("Deshacer",color=QuartzIvory)
+                }
                 // Anneal floating chip appears only when cleaved into shards
                 androidx.compose.animation.AnimatedVisibility(
                     visible = state.isCleaved && breath == null,
@@ -349,7 +369,7 @@ fun StudioScreen(
 
             if (breath != null) {
                 Text(
-                    text = "${breath.cycle + 1}  /  6     ·     ${breath.remaining} s",
+                    text = if(breath.duration==Long.MAX_VALUE) "∞" else "${breath.remaining} s",
                     color = CopperGold,
                     style = MaterialTheme.typography.labelMedium,
                     letterSpacing = 2.sp
@@ -383,19 +403,14 @@ fun StudioScreen(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // 5. Continuous Glowing Lavender Oscilloscope Peak Ribbon
-                AcousticSpectrumRibbon(
-                    modeEnergies = state.modeEnergies,
-                    waveform = state.waveform,
-                    rmsEnergy = state.rmsEnergy,
-                    accentColor = accent,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(36.dp)
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                    IconButton(onClick={if(state.muted) onToggleMute();Music.toggle(ctx,specimen)}) {
+                        Icon(if(playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,"Reproducir o pausar",tint=accent)
+                    }
+                    AcousticSpectrumRibbon(state.modeEnergies,state.waveform,state.rmsEnergy,accent,
+                        Modifier.weight(1f).height(32.dp).clickable { onPanel(2) })
+                    IconButton(onClick={onPanel(2)}) { Icon(Icons.Outlined.Tune,"Música y temporizador",tint=CopperGold) }
+                }
                 // 6. Three-Segment Mode Switcher (Golpear | Frotar | Fracturar)
                 ModeCapsuleSelector(
                     activeTool = state.activeTool,

@@ -1,11 +1,17 @@
-# Phonolith · Respira
+# Phonolith · Génesis
 
 Instrumento de cristales para Android. Cada frase determina una forma, un color y varios modos acústicos. La bóveda se guarda en el dispositivo.
 
+## Génesis 2.0
+
+Elige una imagen de la palma, usa la cámara o explora como invitado. La receta personal se guarda en el teléfono con Android Keystore. **Guarda el QR de Mi cristal en privado**. Contiene los datos para reconstruir el cristal natal, incluida la información natal, y puede usarlo cualquier persona que tenga una copia. No recupera la bóveda de frases. En el móvil nuevo elige Recuperar y selecciona la imagen del QR.
+
+Para escuchar la partitura pulsa ▶. Abre los ajustes del reproductor para elegir modo original o vivo, auriculares, temporizador y ciudad opcional. Open-Meteo recibe las coordenadas de la ciudad elegida para el clima. El cielo natal se calcula localmente y la lectura de la mano es artística. El botón de reproducción usa el servicio de Android para continuar con la pantalla apagada.
+
 ## Primera sesión
 
-1. En **Cámara**, toca el cristal para escuchar su tono. Desliza para girarlo mientras suena o pellizca para acercarlo. Un doble toque despierta toda la serie de armónicos.
-2. Prueba **Frotar** para sostener el sonido. Con **Fracturar**, traza una línea que atraviese el centro. Puedes tocar hasta cuatro fragmentos y volver a unirlos con **Recocer**.
+1. En **Santuario**, toca el cristal para escuchar su tono. Desliza para girarlo mientras suena o pellizca para acercarlo. Un doble toque despierta toda la serie de armónicos.
+2. Prueba **Frotar** para sostener el sonido. Con **Fracturar**, traza una línea que atraviese el centro. Puedes tocar hasta ocho fragmentos y volver a unirlos con **Recocer**.
 3. Pulsa **Respirar · 1 min** sobre una pieza entera para seguir seis ciclos de luz y sonido. Puedes salir en cualquier momento. El botón de estrellas cambia el cielo y permite compartir una captura sin los controles.
 4. Usa **Cristalizar frase** y combina dos piezas en **Forja**. En **Bóveda**, cambia a **Constelación** para explorar su parentesco.
 
@@ -22,4 +28,9 @@ Para una versión firmada, configura `KEYSTORE_PATH`, `STORE_PASSWORD` y `KEY_PA
 
 ## Renderizado
 
-La Cámara usa OpenGL ES y geometría generada en Kotlin. Las miniaturas proyectan una versión reducida de la malla. La fractura construye sólidos con relieve a partir de los polígonos de corte del motor acústico. Los reflejos y las inclusiones son aproximaciones visuales. La frecuencia y la dureza son parámetros del instrumento.
+La Cámara usa OpenGL ES y geometría generada en Kotlin. Las miniaturas proyectan una versión reducida de la malla. La fractura proyecta el trazo sobre las mallas cerradas, interpola las caras exteriores y triangula los contornos de corte por separado. Los reflejos y las inclusiones son aproximaciones visuales. La frecuencia y la dureza son parámetros del instrumento.
+
+
+## Créditos
+
+Audio HRTF de Bill Gardner y Keith Martin, MIT Media Laboratory (1994), serie compacta KEMAR. Catálogo estelar d3-celestial de Olaf Frohn. Astronomy Engine de Don Cross. Ciudades de GeoNames y meteorología de Open-Meteo bajo CC BY 4.0. Landmarks de Google MediaPipe. Véase [créditos y licencias](app/src/main/assets/credits.txt).

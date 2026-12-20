@@ -20,10 +20,11 @@ enum class ChamberBackdrop(
     val label: String,
     val shaderIndex: Int
 ) {
-    DEEP_NEBULA("Nebulosa", 0),
-    SOLAR_CORONA("Corona", 1),
-    LUNAR_BASALT("Basalto", 2),
-    ABYSSAL_VOID("Abismo", 3)
+    DEEP_NEBULA("Astralis", 0),
+    SOLAR_CORONA("Ignis", 1),
+    LUNAR_BASALT("Lunaria", 2),
+    ABYSSAL_VOID("Borealis", 3),
+    EDEN("Eden", 4), AQUALIS("Aqualis", 5), AUREA("Aurea", 6), NATIVUS("Nativus", 7)
 }
 
 @Immutable
@@ -79,6 +80,7 @@ data class CrystalShard(
     val rotationRad: Float,
     val areaFraction: Float,
     val pitchMultiplier: Float,
+    val solid: com.example.gl.CrystalMeshData? = null,
     val fragmentLabel: String,
     val veinIndex: Int,
     val energy: Float = 0f
@@ -101,6 +103,7 @@ data class PhonolithSpecimen(
     val acousticModes: List<AcousticMode>,
     val primaryAccentArgb: Long,
     val secondaryAccentArgb: Long,
+    val genes: List<Int> = emptyList(),
     val isHybrid: Boolean = false,
     val parentTexts: List<String> = emptyList(),
     val parentIds: List<String> = emptyList(),

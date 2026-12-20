@@ -1,8 +1,10 @@
 <resources>
+    <string name="nav_worlds">Mundos</string>
+    <string name="nav_rituals">Rituales</string>
     <string name="app_name">Phonolith</string>
 
     <!-- Navigation -->
-    <string name="nav_studio">Cámara</string>
+    <string name="nav_studio">Santuario</string>
     <string name="nav_forge">Forja</string>
     <string name="nav_vault">Bóveda</string>
 

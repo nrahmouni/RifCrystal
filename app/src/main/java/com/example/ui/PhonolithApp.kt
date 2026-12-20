@@ -1,6 +1,11 @@
 package com.example.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.*
+import com.example.genesis.*
+import com.example.audio.Music
+import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Spa
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +62,26 @@ fun PhonolithApp(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val tilt by viewModel.tiltState.collectAsStateWithLifecycle()
 
+    var panel by remember { mutableIntStateOf(0) }
+    if(!uiState.ready) return
+    if(uiState.intro || panel==1) {
+        Genesis(viewModel,uiState){ panel=0;viewModel.guest() }
+        return
+    }
+    if(panel==2) {
+        BackHandler { panel=0 }
+        Column(Modifier.fillMaxSize().background(ObsidianVoid).padding(top=28.dp)) {
+            androidx.compose.material3.TextButton({panel=0}) {Text("←  Santuario")}
+            Controls(uiState,viewModel)
+        }
+        return
+    }
+    LaunchedEffect(uiState.shards.map{it.offsetX}) {
+        val pieces=if(uiState.isCleaved) uiState.shards.map{it.offsetX} else emptyList()
+        val previous=Music.mix.value
+        Music.mix.value=previous.copy(pieces=pieces,muted=if(previous.pieces.size==pieces.size) previous.muted else emptySet())
+    }
+
     BackHandler(enabled = uiState.destination != AppDestination.STUDIO) {
         viewModel.selectDestination(AppDestination.STUDIO)
     }
@@ -88,6 +113,8 @@ fun PhonolithApp(
                     NavigationRail(containerColor = ObsidianVoid) {
                         listOf(
                             AppDestination.STUDIO to R.string.nav_studio,
+                            AppDestination.WORLDS to R.string.nav_worlds,
+                            AppDestination.RITUALS to R.string.nav_rituals,
                             AppDestination.FORGE to R.string.nav_forge,
                             AppDestination.VAULT to R.string.nav_vault
                         ).forEach { (dest, labelRes) ->
@@ -105,7 +132,11 @@ fun PhonolithApp(
                 }
 
                 when (uiState.destination) {
+                    AppDestination.WORLDS -> Worlds(uiState,viewModel)
+                    AppDestination.RITUALS -> Rituals(viewModel)
                     AppDestination.STUDIO -> StudioScreen(
+                        onPanel={panel=it},
+                        onRitualNote=viewModel::ritualNote,
                         state = uiState,
                         tilt = tilt,
                         onToggleBreathing = viewModel::toggleBreathing,
@@ -123,6 +154,7 @@ fun PhonolithApp(
                         onCleaveMove = viewModel::onCleaveDragMove,
                         onCleaveEnd = viewModel::onCleaveDragEnd,
                         onAnneal = viewModel::annealShards,
+                        onUndo = viewModel::undo,
                         onOpenCrystallize = viewModel::openCrystallizeSheet,
                         modifier = Modifier.weight(1f)
                     )
@@ -199,6 +231,8 @@ private fun EditorialBottomBar(
                 onClick = { onSelect(AppDestination.STUDIO) },
                 modifier = Modifier.weight(1f)
             )
+            EditorialNavItem(AppDestination.WORLDS,"Mundos",current==AppDestination.WORLDS,{onSelect(AppDestination.WORLDS)},Modifier.weight(1f))
+            EditorialNavItem(AppDestination.RITUALS,"Rituales",current==AppDestination.RITUALS,{onSelect(AppDestination.RITUALS)},Modifier.weight(1f))
             EditorialNavItem(
                 destination = AppDestination.FORGE,
                 label = stringResource(R.string.nav_forge),
@@ -254,6 +288,8 @@ private fun EditorialNavItem(
 @Composable
 private fun NavTabIcon(destination: AppDestination, tint: Color) {
     when (destination) {
+        AppDestination.WORLDS -> Icon(Icons.Outlined.Public,null,tint=tint)
+        AppDestination.RITUALS -> Icon(Icons.Outlined.Spa,null,tint=tint)
         AppDestination.STUDIO -> Icon(
             imageVector = Icons.Outlined.CameraAlt,
             contentDescription = null,

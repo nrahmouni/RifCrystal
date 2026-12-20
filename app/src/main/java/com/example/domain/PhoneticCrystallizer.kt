@@ -151,7 +151,14 @@ object PhoneticCrystallizer {
         }
         val secondaryHue = (dominantHue + 135f + rng.nextFloat() * 45f) % 360f
 
-        val primaryAccentArgb = hslToArgb(dominantHue, 0.82f, 0.58f)
+        val primaryAccentArgb = when {
+            "esmeralda" in normalized -> 0xFF39E3AA
+            "zafiro" in normalized -> 0xFF548FFF
+            "rubi" in normalized -> 0xFFFF416E
+            "diamante" in normalized -> 0xFFA8DEFF
+            "oro" in normalized.split(" ") -> 0xFFFFC864
+            else -> hslToArgb(dominantHue, 0.82f, 0.58f)
+        }
         val secondaryAccentArgb = hslToArgb(secondaryHue, 0.78f, 0.60f)
 
         // Split into 2..5 linguistic strata (mineral veins)

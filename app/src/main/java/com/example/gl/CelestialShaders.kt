@@ -130,6 +130,34 @@ object CelestialShaders {
             col += nebulaA * pow(max(0.0, f2), 1.9) * cloudIntensity * (0.75 + dustBand * 0.9);
             col += nebulaB * pow(max(0.0, f1 * f2), 1.5) * cloudIntensity * 0.65;
 
+            if(uBackdropMode>2.5 && uBackdropMode<3.5) {
+                float curtain=exp(-abs(p.y-.20-.12*sin(6.*p.x+f1*3.+uTime*.15))*10.);
+                col+=mix(vec3(.03,1.,.72),vec3(.39,.2,.96),f2)*curtain*(.26+f1*.7);
+            } else if(uBackdropMode>3.5 && uBackdropMode<4.5) {
+                col+=vec3(.05,.61,.42)*f1*(.36+f2);
+                for(int i=0;i<6;i++) {
+                    float id=float(i);
+                    vec2 q=vec2(abs(p.x)-aspect*(.26+.032*id),p.y+.52);
+                    q.x+=.12*q.y*sin(uTime*.4+id)+.26*q.y;
+                    float h=.26+.10*id;
+                    float leaf=fract(q.y*22.-abs(q.x)*14.);
+                    float w=.094*max(0.,1.-q.y/h);
+                    float shape=1.-smoothstep(.0,.012,abs(q.x)-w*sin(leaf*3.14159));
+                    col=mix(col,vec3(.035,.2+.044*id,.12)+.08*leaf,shape*.78*step(q.y,h));
+                }
+            } else if(uBackdropMode>4.5 && uBackdropMode<5.5) {
+                float water=sin(57.*p.y+f1*25.+uTime+sin(13.*p.x+uTime*.6));
+                col+=vec3(.025,.52,.86)*(.24+f2*.6+pow(max(0.,water),12.)*.32);
+            } else if(uBackdropMode>5.5 && uBackdropMode<6.5) {
+                float sand=sin(r*105.+f2*6.-uTime*.3);
+                col+=vec3(.76,.44,.13)*(.10+f1*.42+.058*sand);
+            } else if(uBackdropMode>6.5) {
+                col+=vec3(.48,.16,.51)*exp(-abs(p.y-.6*p.x+f1*.2)*7.)*(f2+.19);
+            }
+            if(uBackdropMode>1.5 && uBackdropMode<2.5) {
+                float moon=length(p-vec2(aspect*.274,.26));
+                col+=vec3(.76,.84,1.)*((1.-smoothstep(.09,.092,moon))*(.32+.54*f2)+.32*exp(-moon*7.));
+            }
             // Central resonant celestial corona aura behind crystal
             float aura = exp(-r * (2.6 - uEnergy * 0.65)) * (0.28 + uEnergy * 0.55);
             float godRays = 0.5 + 0.5 * sin(atan(p.y, p.x) * 12.0 + uTime * 0.6);
@@ -227,6 +255,7 @@ object CelestialShaders {
         uniform float uEnergy;
         uniform float uMohs;
         uniform float uOpacity;
+        uniform vec4 uPalm;
         uniform float uTomography;
         uniform float uHeatGlow;
 
@@ -263,6 +292,16 @@ object CelestialShaders {
             float top = smoothstep(0.72,0.95,R.y);
             vec3 softbox = vec3(0.76,0.86,1.)*(strip+top*0.68)
                          + vec3(1.,0.78,0.56)*smoothstep(0.93,0.99,R.x);
+            if (vGrowth < -2.5) {
+                float band=0.5+0.5*sin(R.y*10.0+R.x*5.0+vLocalPos.y*1.5);
+                vec3 metal=mix(vec3(.21,.072,.018),vec3(1.,.72,.25),band*.74+.24*key);
+                gl_FragColor=vec4(metal+softbox*vec3(1.,.89,.51)+vec3(1.,.88,.6)*pow(band,18.)*.56,1.);
+                return;
+            }
+            if (vGrowth < -1.5) {
+                gl_FragColor=vec4(mix(uPrimaryColor,vec3(1.,0.78,0.4),0.38+grit*0.32)*(0.65+0.55*key+uEnergy),1.);
+                return;
+            }
             if (vGrowth < 0.0) {
                 float stone = cloud(vLocalPos*23.0)*0.68+grit*0.32;
                 vec3 basalt = vec3(0.14,0.13,0.17)*(0.25+key)*stone
@@ -275,7 +314,7 @@ object CelestialShaders {
             vec3 p = vLocalPos + vec3(dot(ray,uModelMatrix[0].xyz),
                 dot(ray,uModelMatrix[1].xyz),dot(ray,uModelMatrix[2].xyz))*0.23;
             float mist = cloud(p*4.8)*0.55 + cloud(p*15.)*0.30 + cloud(p*52.)*0.15;
-            float plane = dot(p,vec3(3.2,5.1,-2.3)) + mist*1.35;
+            float plane = dot(p,vec3(3.2,5.1,-2.3)+uPalm.xyz*2.)+sin(p.x*8.)*uPalm.w + mist*1.35;
             float fault = pow(max(0.,1.-abs(fract(plane)-0.5)*2.),18.);
             float sparkle = smoothstep(0.85,1.,grit)*smoothstep(0.53,0.85,mist);
             float core = smoothstep(0.26,0.79,mist+0.12*R.y);
@@ -283,6 +322,7 @@ object CelestialShaders {
             vec3 gem = mix(tint*tint*tint*0.27,tint*1.14,core);
             gem *= (0.32+key*0.5+0.42*abs(R.x)+0.4*rim);
             gem += tint*(fault*0.42+sparkle+uEnergy*(0.30+core*0.42)+uHeatGlow);
+            gem += vec3(1.,.68,.22)*smoothstep(.72,1.,fault)*uPalm.x;
             gem += softbox*(0.25+rim*0.65+0.24*mist);
             gem += vec3(1.,0.94,0.85)*pow(max(0.,dot(R,L)),24.+uMohs*7.);
             float edge = min(vBary.x,min(vBary.y,vBary.z));

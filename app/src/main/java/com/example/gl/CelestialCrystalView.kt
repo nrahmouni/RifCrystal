@@ -55,6 +55,7 @@ class CelestialCrystalView(
 
     val renderer = CelestialRenderer(onFpsUpdate)
 
+    private var dragged: String? = null
     private var activeTool: StudioTool = StudioTool.STRIKE
     private var lastTouchX = 0f
     private var lastTouchY = 0f
@@ -134,7 +135,9 @@ class CelestialCrystalView(
         )
 
         // Two-finger pinch zoom always works in any mode
-        if (event.pointerCount == 2) {
+        if (event.pointerCount >= 2) {
+            renderer.clearCleaveLine()
+            dragged = null
             val dx = event.getX(0) - event.getX(1)
             val dy = event.getY(0) - event.getY(1)
             val dist = hypot(dx, dy)
@@ -159,6 +162,8 @@ class CelestialCrystalView(
                 accumulatedMove = 0f
 
                 val norm = toNorm(event.x, event.y)
+                dragged = if (activeTool == StudioTool.STRIKE && renderer.scene.frame.size>1)
+                    renderer.scene.hit(norm) else null
                 when (activeTool) {
                     StudioTool.STRIKE -> {
                         val now = SystemClock.uptimeMillis()
@@ -187,6 +192,12 @@ class CelestialCrystalView(
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.x - lastTouchX
                 val dy = event.y - lastTouchY
+                dragged?.let {
+                    renderer.scene.move(it, dx/radius, dy/radius)
+                    lastTouchX = event.x
+                    lastTouchY = event.y
+                    return true
+                }
                 val step = hypot(dx, dy)
                 accumulatedMove += step
                 val norm = toNorm(event.x, event.y)
@@ -227,10 +238,12 @@ class CelestialCrystalView(
                 }
                 if (activeTool == StudioTool.BOW) onBowEnd()
                 if (activeTool == StudioTool.CLEAVE) {
-                    val mid = renderer.getCleaveMidpoint()
+                    if (event.actionMasked == MotionEvent.ACTION_UP && pinchStartDist == 0f && renderer.getCleaveMidpoint()!=null) {
+                        onCleaveMove(toNorm(event.x,event.y))
+                        onCleaveEnd()
+                    }
                     renderer.clearCleaveLine()
-                    onCleaveEnd()
-                    if (mid != null) triggerFractureBurst(mid)
+
                 }
                 return true
             }
@@ -265,8 +278,9 @@ class CelestialRenderer(
     @Volatile private var pendingSpecimen: PhonolithSpecimen? = null
     private var crystalMesh: CrystalMeshData? = null
     @Volatile private var pendingShards = emptyList<CrystalShard>()
+    @Volatile var scene = CutScene()
     private var fragments = emptyList<CrystalShard>()
-    private var shardMeshes = emptyList<CrystalMeshData>()
+    private val displacement = mutableMapOf<String, Vec2>()
     private val touchProjection = FloatArray(16)
 
     // Camera & matrices (reused every frame for zero GC allocation)
@@ -474,11 +488,11 @@ class CelestialRenderer(
         }
 
         val pieces = pendingShards
-        if (pieces.size != fragments.size || pieces.indices.any { pieces[it].polygon !== fragments[it].polygon }) {
-            if (fragments.size > 1 && pieces.size == 1) birthTime = simTimeSec
-            fragments = pieces
-            shardMeshes = if (pieces.size > 1) pieces.map(CrystalMeshBuilder::buildShardMesh) else emptyList()
+        if (pieces.size > fragments.size && fragments.isNotEmpty()) {
+            particlePool.emitBurst(0f,0f,0f,primaryColor[0],primaryColor[1],primaryColor[2],80,2.4f,0.36f)
         }
+        if (pieces.size <= 1) displacement.clear()
+        fragments = pieces
 
         // Drain queued rocket/impact particle bursts
         var cmd = burstQueue.poll()
@@ -492,7 +506,7 @@ class CelestialRenderer(
         }
 
         // Orbit physics with gentle auto-drift
-        yaw += yawVel * dt
+        if (cleaveStart == null && fragments.size <= 1 && !scene.reduced) yaw += yawVel * dt
         pitch = (pitch + pitchVel * dt).coerceIn(-45f, 45f)
         yawVel = yawVel * 0.94f + 4f * 0.06f
         pitchVel *= 0.90f
@@ -586,26 +600,43 @@ class CelestialRenderer(
         GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uBirth"), simTimeSec - birthTime)
         val growth = GLES20.glGetAttribLocation(crystalProg, "aGrowth")
         GLES20.glEnableVertexAttribArray(growth)
+        val g=pendingSpecimen?.genes
+        if(g!=null && g.size==11) {
+            GLES20.glUniform4f(GLES20.glGetUniformLocation(crystalProg,"uPalm"),g[6]/255f,g[7]/255f,g[8]/255f,g[9]/255f)
+            GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg,"uOpacity"),0.84f+0.14f*sin(g[10]*PI/255).toFloat())
+        } else GLES20.glUniform4f(GLES20.glGetUniformLocation(crystalProg,"uPalm"),0f,0f,0f,0f)
         val bobY = sin(simTimeSec * 1.6f) * 0.035f
-        if (shardMeshes.isEmpty()) {
+        val frame = ArrayList<Projection>(fragments.size)
+        val rx = 0.84f * minOf(surfaceHeight,surfaceWidth) / surfaceWidth
+        val ry = 0.84f * minOf(surfaceHeight,surfaceWidth) / surfaceHeight
+        for (piece in fragments) {
+            val mesh = piece.solid ?: heroMesh
             Matrix.setIdentityM(modelMatrix, 0)
-            Matrix.translateM(modelMatrix, 0, 0f, bobY, 0f)
+            Matrix.translateM(modelMatrix, 0, 0f, if (scene.reduced) 0f else bobY, 0f)
             Matrix.rotateM(modelMatrix, 0, pitch, 1f, 0f, 0f)
             Matrix.rotateM(modelMatrix, 0, yaw, 0f, 1f, 0f)
-            val pulseScale = 1f + audioEnergy * 0.032f + annealFlash * 0.05f + breath * 0.075f
+            val pulseScale = 1f + audioEnergy * 0.032f + breath * 0.075f
             Matrix.scaleM(modelMatrix, 0, pulseScale, pulseScale, pulseScale)
             Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
-
-            drawSingleMesh(heroMesh, posLoc, normLoc, baryLoc)
-        } else {
-            GLES20.glUniform1f(GLES20.glGetUniformLocation(crystalProg, "uBirth"), 2f)
-            for (s in shardMeshes.indices) {
-                Matrix.setIdentityM(modelMatrix, 0)
-                Matrix.translateM(modelMatrix, 0, 0f, 0f, 0.06f * sin(simTimeSec * 1.8f + s))
-                Matrix.multiplyMM(mvpMatrix, 0, touchProjection, 0, modelMatrix, 0)
-                drawSingleMesh(shardMeshes[s], posLoc, normLoc, baryLoc)
+            if (piece.solid != null) {
+                val last=displacement[piece.id] ?: displacement[piece.id.substringBeforeLast('.')] ?: Vec2(0f,0f)
+                val k=if (scene.reduced) 1f else 0.16f
+                val at=Vec2(last.x+(piece.offsetX-last.x)*k,last.y+(piece.offsetY-last.y)*k)
+                displacement[piece.id]=at
+                for(i in 0..12 step 4) {
+                    mvpMatrix[i]+=at.x*rx*mvpMatrix[i+3]
+                    mvpMatrix[i+1]-=at.y*ry*mvpMatrix[i+3]
+                }
             }
+            drawSingleMesh(mesh, posLoc, normLoc, baryLoc)
+            val touch=mvpMatrix.copyOf()
+            for(i in 0..12 step 4) {
+                touch[i]/=rx
+                touch[i+1]/=-ry
+            }
+            frame.add(Projection(piece.id,mesh,touch))
         }
+        scene.frame=frame
 
         GLES20.glDisableVertexAttribArray(posLoc)
         GLES20.glDisableVertexAttribArray(normLoc)
@@ -695,6 +726,7 @@ class CelestialRenderer(
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
         GLES20.glUseProgram(lineProg)
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(lineProg, "uMvpMatrix"), 1, false, touchProjection, 0)
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST)
         GLES20.glLineWidth(4.0f)
 
         val posLoc = GLES20.glGetAttribLocation(lineProg, "aPosition")
@@ -777,6 +809,7 @@ class CelestialRenderer(
 
 @Composable
 fun CelestialCrystalViewport(
+    scene: CutScene,
     specimen: PhonolithSpecimen,
     shards: List<CrystalShard>,
     activeTool: StudioTool,
@@ -840,6 +873,7 @@ fun CelestialCrystalViewport(
     AndroidView(
         factory = { glView },
         update = { view ->
+            view.renderer.scene = scene
             view.keepScreenOn = keepAwake
             view.renderer.breath = breath
             view.updateSceneState(
