@@ -648,8 +648,10 @@ private class Miniature(specimen: PhonolithSpecimen) {
             path.close()
             val nx = c * data[i + 3] + s * data[i + 5]
             val key = (0.44f - nx * 0.4f + data[i + 4] * 0.53f).coerceIn(0f,1f)
-            val basalt = data[i + 9] < 0f
-            val tint = if (basalt) Color(0xFF504C5A) else lerp(primary, secondary, 0.26f * key)
+            val film = data[i + 9] < -3.5f
+            val basalt = !film && data[i + 9] < 0f
+            val tint = if (film) Color.hsv((720f + nx * 162f + data[i+1] * 135f) % 360f, .62f, 1f)
+                else if (basalt) Color(0xFF504C5A) else lerp(primary, secondary, 0.26f * key)
             val body = lerp(Color(0xFF17111F), tint, key)
             drawPath(path, if (!basalt && key > 0.82f) lerp(body, Color.White, (key-0.82f)*4f) else body)
             if (!basalt) drawPath(path, Color.White.copy(alpha = key * 0.5f), style = outline)

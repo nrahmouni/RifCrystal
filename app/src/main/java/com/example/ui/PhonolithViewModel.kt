@@ -1,4 +1,5 @@
 package com.example.ui
+import com.example.domain.Museum
 
 import android.app.Application
 import com.example.genesis.*
@@ -267,7 +268,7 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun createInitialState(): PhonolithUiState {
-        val starters = PhoneticCrystallizer.starterSpecimens()
+        val starters = Museum.collection + PhoneticCrystallizer.starterSpecimens()
         val first = starters.first()
         val second = starters.getOrElse(1) { first }
         val savedBackdropIdx = prefs.getInt("backdrop_idx", 0)
@@ -293,7 +294,7 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
             }
             repository.allSpecimens.collect { records ->
                 _uiState.update { current ->
-                    val savedList=listOfNotNull(current.origin?.stone())+records
+                    val savedList=listOfNotNull(current.origin?.stone())+Museum.collection+records
                     if(savedList.isEmpty()) return@update current
                     val resolvedActive = savedList.firstOrNull { it.id == current.activeSpecimenId }
                         ?: savedList.first()
@@ -1207,7 +1208,7 @@ class PhonolithViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun deleteSpecimen(specimenId: String) {
         val current = _uiState.value
-        if (specimenId.startsWith("natal_") || current.specimens.size <= 1) return
+        if (specimenId.startsWith("museum_") || specimenId.startsWith("natal_") || current.specimens.size <= 1) return
         viewModelScope.launch(Dispatchers.IO) {
             repository.deleteById(specimenId)
         }

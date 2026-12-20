@@ -7,7 +7,7 @@ import kotlin.math.*
 
 class CutTest {
     @Test fun rotatedCutsKeepAllExteriorAndClosedVolume() {
-        for(stone in PhoneticCrystallizer.starterSpecimens()) {
+        for(stone in PhoneticCrystallizer.starterSpecimens() + Museum.collection) {
             val mesh=CrystalMeshBuilder.buildSpecimenMesh(stone)
             val v=SolidCut.volume(mesh)
             for(i in 0..5) {

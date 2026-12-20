@@ -362,6 +362,17 @@ object CelestialShaders {
             vec3 softbox = vec3(0.78, 0.88, 1.0) * (strip + top * 0.72)
                          + vec3(1.0, 0.80, 0.58) * (stripRight * 0.55 + smoothstep(0.92, 0.99, R.x));
 
+            // Bismuth oxide film on the terraces. Hue shifts with viewing angle.
+            if (vGrowth < -3.5) {
+                float oxide = cloud(vLocalPos * 3.8) + .09 * cloud(vLocalPos * 39.0);
+                float phase = 7.8 * oxide + 5.5 * ndv + vLocalPos.y * 3.0;
+                vec3 film = 0.46 + 0.31 * cos(phase + vec3(0.,2.1,4.2));
+                float line = 1.0 - smoothstep(.0,.068,min(vBary.x,min(vBary.y,vBary.z)));
+                vec3 metal = film * (.18 + .37*key + .19*abs(R.y) + .28*oxide + .36*uEnergy);
+                metal += softbox * (.38 + .47*film) + (.12 + .45*key)*line*vec3(1.,.84,.56);
+                gl_FragColor = vec4(metal, uOpacity);
+                return;
+            }
             if (vGrowth < -2.5) {
                 float band = 0.5 + 0.5 * sin(R.y * 12.0 + R.x * 6.0 + vLocalPos.y * 1.8);
                 float brushed = cloud(vLocalPos * vec3(48.0, 8.0, 48.0));
@@ -435,6 +446,14 @@ object CelestialShaders {
             // Secondary warm glint on opposite facet edges
             gem += mix(uSecondaryColor, vec3(1.0, 0.85, 0.62), 0.45) * pow(max(0.0, dot(R, fillDir)), 18.0) * 0.38;
 
+            // Quartz zoning, pale matrix and fractured planes in refracted object space.
+            float zone = smoothstep(.35, .97, p.y + .46 * (mist - .4));
+            float frost = 1.0 - smoothstep(-.73, -.18, p.y + .28 * (mist - .5));
+            float seam = abs(fract(dot(p,vec3(2.6,-4.2,1.3)) + .58*cloud(p*9.0)) - .5);
+            float inclusions = (1.0-smoothstep(.001,.025,seam))*smoothstep(.38,.72,mist);
+            gem = mix(gem, gem*.52 + uSecondaryColor*(.14 + .48*core + .23*key), max(zone,frost)*.85);
+            gem += vec3(1.,.91,.84)*(inclusions*.56 + frost*.15 + .63*smoothstep(.986,1.,grit));
+            gem *= .65 + .32 * smoothstep(.24,.62,mist);
             float edge = min(vBary.x, min(vBary.y, vBary.z));
             float glint = 1.0 - smoothstep(0.0, 0.017, edge);
             gem += mix(tint, vec3(1.0), 0.72) * glint * (0.18 + key * 0.48 + fresnel * 0.85);

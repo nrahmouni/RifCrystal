@@ -230,7 +230,7 @@ fun VaultScreen(
                             VaultSpecimenCard(
                                 specimen = specimen,
                                 isActive = specimen.id == state.activeSpecimenId,
-                                canDelete = state.specimens.size > 1 && !specimen.id.startsWith("natal_"),
+                                canDelete = state.specimens.size > 1 && !specimen.id.startsWith("natal_") && !specimen.id.startsWith("museum_"),
                                 spinDeg = spinDeg,
                                 onSelect = { onSelectSpecimen(specimen.id) },
                                 onDelete = { onDeleteSpecimen(specimen.id) }

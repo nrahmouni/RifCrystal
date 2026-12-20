@@ -2,6 +2,14 @@
 
 Instrumento de cristales para Android. Cada frase determina una forma, un color y varios modos acústicos. La bóveda se guarda en el dispositivo.
 
+## Minerales 2.1
+
+Abre la Bóveda Celestial y elige una de las cinco piezas permanentes. En el estudio puedes girarla, tocar sus facetas y cortarla. Las piezas conservan su forma mineral durante las etapas de evolución. La colección está incluida en la app y funciona sin conexión.
+
+![Amatista, citrino, aguamarina, fluorita y bismuto](docs/Minerales.jpg)
+
+[Ver las piezas en movimiento](docs/Minerales.mp4) · Render de las mallas y los shaders del estudio con iluminación fija sobre fondo negro.
+
 ## Génesis 2.0
 
 Elige una imagen de la palma, usa la cámara o explora como invitado. La receta personal se guarda en el teléfono con Android Keystore. **Guarda el QR de Mi cristal en privado**. Contiene los datos para reconstruir el cristal natal, incluida la información natal, y puede usarlo cualquier persona que tenga una copia. No recupera la bóveda de frases. En el móvil nuevo elige Recuperar y selecciona la imagen del QR.

@@ -46,6 +46,11 @@ object CrystalMeshBuilder {
         val gold = Regex("""\b(oro|dorad[oa])\b""").containsMatchIn(title)
         val tau = 2f * PI.toFloat()
 
+        if (specimen.id.startsWith("museum_")) {
+            museum(verts, specimen.id, miniature, random)
+            return pack(verts)
+        }
+
         // Explicit evolutionary stages (0..6) override the silhouette while honoring hand genes.
         if (stageOrdinal in 0..6 && !miniature) {
             when (stageOrdinal) {
@@ -70,6 +75,90 @@ object CrystalMeshBuilder {
         }
         buildDefaultCluster(verts, specimen, random, miniature, tau)
         return pack(verts)
+    }
+
+    // Rings travel from bottom to top, then descend inside the bismuth hopper.
+    // Each growth is closed independently so a single gesture can slice the entire druse.
+    private fun museum(out: MutableList<Float>, id: String, small: Boolean, rng: kotlin.random.Random) {
+        val tau = 2f * PI.toFloat()
+        val hopper = id == "museum_bismuth"
+        val cubic = id == "museum_fluorite"
+        val beryl = id == "museum_beryl"
+        val amber = id == "museum_citrine"
+        fun grow(x: Float, y: Float, z: Float, r: Float, h: Float, tx: Float, tz: Float, phase: Float) {
+            val n = if (cubic || hopper) 4 else 6
+            val rings = mutableListOf<Array<FloatArray>>()
+            fun point(a: Float, b: Float, c: Float) = transformPoint(a,b,c,tx,tz,x,y,z)
+            fun ring(width: Float, level: Float) {
+                rings += Array(n) { i ->
+                    val theta = phase + tau * i / n
+                    point(r * width * cos(theta), level * h, r * width * sin(theta))
+                }
+            }
+            ring(.89f, 0f)
+            ring(1f, .05f)
+            when {
+                hopper -> {
+                    ring(1f, 1f)
+                    repeat(if (small) 3 else 7) { i ->
+                        val step = if (small) .26f else .12f
+                        ring(1f - step*(i+1), 1f - step*i*.68f)
+                        ring(1f - step*(i+1), 1f - step*(i+1)*.68f)
+                    }
+                }
+                cubic || beryl -> {
+                    ring(.99f, .955f)
+                    ring(if (beryl) .84f else .93f, 1f)
+                }
+                else -> {
+                    ring(.93f, 1f - .95f*r/h)
+                    ring(.72f, 1f - .59f*r/h)
+                }
+            }
+            val base = point(0f,0f,0f)
+            val cap = point(r*.09f,h,-r*.08f)
+            val material = if (hopper) -4f else rng.nextFloat()*.38f
+            for (i in 0 until n) {
+                val k = (i+1)%n
+                emitTriangle(out,base,rings.first()[i],rings.first()[k],material)
+                for (j in 1 until rings.size) {
+                    val a = rings[j-1]
+                    val b = rings[j]
+                    emitTriangle(out,b[i],b[k],a[k],material,1)
+                    emitTriangle(out,b[i],a[k],a[i],material,2)
+                }
+                val top = rings.last()
+                if (hopper || cubic || beryl) {
+                    if (i in 1 until n-1) emitTriangle(out,top[0],top[k],top[i],material,if (i==1) 2 else 1)
+                } else emitTriangle(out,cap,top[k],top[i],material)
+            }
+        }
+        if (hopper || cubic) {
+            val tilt = if (hopper) .92f else .30f
+            grow(-.04f,-.41f,-.24f,.84f,1.22f,tilt,-.31f,.52f)
+            grow(.36f,-.65f,-.27f,.61f,1.05f,.52f,-.47f,.92f)
+            grow(-.46f,-.61f,-.19f,.56f,.92f,.65f,.58f,.26f)
+            grow(.15f,-.72f,.24f,.54f,.66f,1.06f,-.27f,1.23f)
+            grow(-.14f,.02f,-.32f,.51f,.86f,.47f,.38f,1.18f)
+        } else {
+            grow(-.13f,-.77f,0f,if(amber) .32f else .42f,2.13f,.04f,.035f,.25f)
+            grow(.22f,-.71f,.12f,.31f,1.69f,.18f,-.44f,.04f)
+            grow(.24f,-.74f,-.18f,.22f,1.86f,-.32f,-.23f,.58f)
+            repeat(if (amber) 14 else 8) { i ->
+                val a = i*tau/(if(amber) 14 else 8)
+                val lean = .28f+rng.nextFloat()*.44f
+                grow(.46f*cos(a),-.77f,.39f*sin(a),.12f+rng.nextFloat()*.12f,
+                    .64f+rng.nextFloat()*.63f,lean*sin(a),-lean*cos(a),a)
+            }
+        }
+        if (!small) repeat(95) {
+            val a = rng.nextFloat()*tau
+            val d = .42f+rng.nextFloat()*.51f
+            val size = .05f+rng.nextFloat()*.082f
+            appendCrystalSpire(out,5,size,size*.8f,size*1.67f,d*cos(a),-.69f+rng.nextFloat()*.19f,
+                d*.83f*sin(a),rng.nextFloat(),rng.nextFloat(),6f,a,.76f)
+        }
+        appendBasaltPlinth(out,rng,small,tau)
     }
 
     private fun buildDefaultCluster(
