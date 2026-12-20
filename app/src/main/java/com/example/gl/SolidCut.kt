@@ -78,6 +78,18 @@ object SolidCut {
     }
 
     fun clip(mesh:CrystalMeshData, plane:FloatArray):List<CrystalMeshData>? {
+        return clipAt(mesh,plane,true)
+    }
+
+    private fun clipAt(mesh:CrystalMeshData, plane:FloatArray, retry:Boolean):List<CrystalMeshData>? {
+        // If a plane grazes an existing cap vertex, float rounding can merge two
+        // intersections. Retry once less than a screen pixel away, only for broken loops.
+        fun grazing():List<CrystalMeshData>? {
+            if (!retry) return null
+            val adjusted = plane.copyOf()
+            adjusted[3] += .00004f * sqrt(plane[0]*plane[0]+plane[1]*plane[1]+plane[2]*plane[2])
+            return clipAt(mesh,adjusted,false)
+        }
         val sides=Array(2){ArrayList<Float>()}
         val links=mutableMapOf<Point,Point>()
         val v=mesh.vertexBuffer
@@ -119,9 +131,9 @@ object SolidCut {
             var current=first
             do {
                 loop.add(current)
-                current=links.remove(current) ?: return null
+                current=links.remove(current) ?: return grazing()
             } while(current!=first)
-            if(!cap(loop,sides)) return null
+            if(!cap(loop,sides)) return grazing()
         }
         return sides.map(CrystalMeshBuilder::pack)
     }
@@ -142,10 +154,13 @@ object SolidCut {
             val index=loop.indices.firstOrNull { i ->
                 val a=loop[i]; val b=loop[(i+1)%loop.size]
                 maxOf(abs(a.x-b.x),abs(a.y-b.y),abs(a.z-b.z)) < 0.000001f
-            } ?: loop.indices.firstOrNull { i ->
+            } ?: loop.indices.filter { i ->
                 val a=loop[i]; val b=loop[(i+1)%loop.size]; val c=loop[(i+2)%loop.size]
                 (loop.size == 3 || side(a,b,c)>0) && loop.none { p -> p!=a && p!=b && p!=c &&
                     side(a,b,p)>=0 && side(b,c,p)>=0 && side(c,a,p)>=0 }
+            }.maxByOrNull { i ->
+                // Prefer a broad ear so a subsequent cut does not intersect needle-thin triangles.
+                side(loop[i],loop[(i+1)%loop.size],loop[(i+2)%loop.size])
             } ?: loop.indices.minBy { i ->
                 // Roundoff can invert a collinear run in the projected cap.
                 abs(side(loop[i], loop[(i+1)%loop.size], loop[(i+2)%loop.size]))

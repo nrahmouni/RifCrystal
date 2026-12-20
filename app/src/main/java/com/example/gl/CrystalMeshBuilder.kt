@@ -85,14 +85,19 @@ object CrystalMeshBuilder {
         val cubic = id == "museum_fluorite"
         val beryl = id == "museum_beryl"
         val amber = id == "museum_citrine"
+        val clear = id == "museum_quartz"
         fun grow(x: Float, y: Float, z: Float, r: Float, h: Float, tx: Float, tz: Float, phase: Float) {
-            val n = if (cubic || hopper) 4 else 6
+            val n = if (cubic || hopper) 4 else if (small) 6 else 12
             val rings = mutableListOf<Array<FloatArray>>()
             fun point(a: Float, b: Float, c: Float) = transformPoint(a,b,c,tx,tz,x,y,z)
             fun ring(width: Float, level: Float) {
                 rings += Array(n) { i ->
-                    val theta = phase + tau * i / n
-                    point(r * width * cos(theta), level * h, r * width * sin(theta))
+                    // Pairs of close vertices form narrow polished bevels along the six prism edges.
+                    val facet = if (n==12) i/2 else i
+                    val theta = phase + if (n==12) tau*facet/6 + (i%2-.5f)*.055f else tau*i/n
+                    val scale = if (n==12) 1f + .055f*sin(phase + facet*4.1f) else 1f
+                    val shoulder = if (n==12 && !beryl && level>.15f) r*.105f*cos(phase+facet*3.1f) else 0f
+                    point(r * width * scale * cos(theta), level * h + shoulder, r * width * scale * sin(theta))
                 }
             }
             ring(.89f, 0f)
@@ -112,11 +117,11 @@ object CrystalMeshBuilder {
                 }
                 else -> {
                     ring(.93f, 1f - .95f*r/h)
-                    ring(.72f, 1f - .59f*r/h)
+                    ring(.78f, 1f - .69f*r/h)
                 }
             }
             val base = point(0f,0f,0f)
-            val cap = point(r*.09f,h,-r*.08f)
+            val cap = point(r*.14f,h,-r*.09f)
             val material = if (hopper) -4f else rng.nextFloat()*.38f
             for (i in 0 until n) {
                 val k = (i+1)%n
@@ -141,8 +146,8 @@ object CrystalMeshBuilder {
             grow(.15f,-.72f,.24f,.54f,.66f,1.06f,-.27f,1.23f)
             grow(-.14f,.02f,-.32f,.51f,.86f,.47f,.38f,1.18f)
         } else {
-            grow(-.13f,-.77f,0f,if(amber) .32f else .42f,2.13f,.04f,.035f,.25f)
-            grow(.22f,-.71f,.12f,.31f,1.69f,.18f,-.44f,.04f)
+            grow(-.13f,-.77f,0f,if(amber) .32f else if (clear) .34f else .42f,2.13f,.04f,if(clear) .21f else .035f,.25f)
+            grow(.22f,-.71f,.12f,.31f,if(clear) 1.98f else 1.69f,.18f,-.44f,.04f)
             grow(.24f,-.74f,-.18f,.22f,1.86f,-.32f,-.23f,.58f)
             repeat(if (amber) 14 else 8) { i ->
                 val a = i*tau/(if(amber) 14 else 8)
@@ -151,10 +156,19 @@ object CrystalMeshBuilder {
                     .64f+rng.nextFloat()*.63f,lean*sin(a),-lean*cos(a),a)
             }
         }
-        if (!small) repeat(95) {
+        if (!small && !hopper && !cubic) {
+            // Smaller intergrown points fill the seam between the matrix and the large prisms.
+            repeat(17) { i ->
+                val a = tau*i/17 + .13f*rng.nextFloat()
+                val d = .48f + .24f*rng.nextFloat()
+                val h = .32f + .4f*rng.nextFloat()
+                grow(d*cos(a),-.72f,d*.86f*sin(a),h*.21f,h,.38f*sin(a),-.38f*cos(a),a)
+            }
+        }
+        if (!small) repeat(135) {
             val a = rng.nextFloat()*tau
             val d = .42f+rng.nextFloat()*.51f
-            val size = .05f+rng.nextFloat()*.082f
+            val size = .036f+rng.nextFloat()*.086f
             appendCrystalSpire(out,5,size,size*.8f,size*1.67f,d*cos(a),-.69f+rng.nextFloat()*.19f,
                 d*.83f*sin(a),rng.nextFloat(),rng.nextFloat(),6f,a,.76f)
         }

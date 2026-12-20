@@ -12,6 +12,7 @@ object Museum {
 
     val collection = listOf(
         stone("amethyst", "Amatista", "SiO₂", CrystalSystem.TRIGONAL, 7f, 1.55f, 0xFFAA31DA, 0xFFFFB9DF),
+        stone("quartz", "Cristal de roca", "SiO₂", CrystalSystem.TRIGONAL, 7f, 1.55f, 0xFFC5D9EA, 0xFFFFF1D9),
         stone("citrine", "Citrino", "SiO₂", CrystalSystem.TRIGONAL, 7f, 1.55f, 0xFFFF9117, 0xFFFFE498),
         stone("beryl", "Aguamarina", "Be₃Al₂Si₆O₁₈", CrystalSystem.HEXAGONAL, 7.8f, 1.58f, 0xFF23BFC6, 0xFFCAFFE3),
         stone("fluorite", "Fluorita", "CaF₂", CrystalSystem.CUBIC, 4f, 1.434f, 0xFF12C86B, 0xFFAB86CA),

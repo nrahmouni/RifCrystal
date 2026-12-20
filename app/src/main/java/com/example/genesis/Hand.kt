@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
@@ -27,7 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,7 +62,6 @@ import java.io.ByteArrayInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -136,7 +136,8 @@ data class PalmReading(
 data class Palm(
     val points: List<Offset>,
     val genes: List<Int>,
-    val reading: PalmReading? = null
+    val reading: PalmReading? = null,
+    val surface: PalmSurface? = null
 )
 
 /** Real-time frame evaluation returned to the live scanner UI overlay. */
@@ -240,7 +241,8 @@ class PalmAccumulator(private val targetFrames: Int = 2) {
             (vals.maxOrNull() ?: 0) - (vals.minOrNull() ?: 0)
         }.average().toFloat()
         val confidence = (100f - avgSpread * 1.15f).roundToInt().coerceIn(58, 99)
-        return Palm(fusedPoints, fusedGenes, computePalmReading(fusedGenes, confidence))
+        return Palm(fusedPoints, fusedGenes, computePalmReading(fusedGenes, confidence),
+            samples.maxByOrNull { it.surface?.detail ?: 0f }?.surface)
     }
 }
 
@@ -355,38 +357,17 @@ private fun HandLandmarker.analyzeDetailed(image: Bitmap): Pair<Palm?, PalmFrame
         }.toMutableList()
         genes += quant(length(4, 20) / (width * 3f))
 
-        // Illumination-normalized crease extraction in the palm's own coordinate basis
-        val localSamples = ArrayList<Float>(1200)
-        var sharp = 0f
-        repeat(4) { band ->
-            var bandFolds = 0f
-            var bandMean = 0f
-            var bandCount = 0
-            localSamples.clear()
-            repeat(30) { x ->
-                repeat(10) { y ->
-                    val pos = p[0] + up * (0.32f + band * 0.13f + y * 0.013f) + across * ((x - 15) * 0.018f)
-                    val center = gray(pos)
-                    val delta = gray(pos + up * 0.025f) + gray(pos - up * 0.025f) - 2f * center
-                    bandMean += center
-                    bandCount++
-                    localSamples.add(delta)
-                    sharp += abs(delta)
-                }
-            }
-            val normFactor = (bandMean / max(1, bandCount)).coerceAtLeast(32f) / 128f
-            for (d in localSamples) {
-                if (d > 0f) bandFolds += d / normFactor
-            }
-            genes += quant(bandFolds / 6500f)
-        }
+        if (width < 90f) return null to PalmFrameStatus(viewPts, "Acerca la palma para ver los pliegues")
+        val surface = palmSurface(safeBitmap,p)
+            ?: return null to PalmFrameStatus(viewPts,"Incluye la muñeca y toda la palma")
+        genes += surface.bands
 
         val mid = (p[0] + p[9]) * 0.5f
         val span = p.maxOf { (it - mid).getDistance() }.coerceAtLeast(1f)
         val relPoints = p.map { (it - mid) / span }
-        val conf = (sharp / 38f).roundToInt().coerceIn(62, 96)
+        val conf = (surface.detail * 2200).roundToInt().coerceIn(0, 100)
         val reading = computePalmReading(genes, conf)
-        return Palm(relPoints, genes, reading) to PalmFrameStatus(viewPts, "Palma detectada", 0f, reading.confidence)
+        return Palm(relPoints, genes, reading, surface) to PalmFrameStatus(viewPts, "Palma detectada", 0f, reading.confidence)
     } finally {
         input.close()
     }
@@ -412,11 +393,29 @@ private fun ImageProxy.toRotatedBitmap(mirrorX: Boolean): Bitmap? = runCatching 
     Log.w(HAND_TAG, "ImageProxy bitmap conversion failed: ${it.message}")
 }.getOrNull()
 
+internal class ScanWindow {
+    private var start = -1L
+    private var last = -1L
+    private var anchor = Offset.Zero
+    fun reset() { start = -1L }
+    fun restartNeeded(now: Long, points: List<Offset>): Boolean {
+        val center = (points[0]+points[9])*.5f
+        val restart = start < 0 || now-last > 900L || (center-anchor).getDistance() > .105f
+        if (restart) {
+            start = now
+            anchor = center
+        }
+        last = now
+        return restart
+    }
+    fun progress(now: Long, samples: Int): Float = if (start < 0) 0f else
+        minOf(1f, (now-start)/3200f, samples/7f)
+}
+
 @Composable
 fun Scanner(
     front: Boolean,
     modifier: Modifier,
-    captureNowSignal: Int = 0,
     onPalm: (Palm) -> Unit,
     onFailure: (String) -> Unit,
     onCue: (String) -> Unit = {}
@@ -433,24 +432,11 @@ fun Scanner(
     var progress by remember(front) { mutableFloatStateOf(0f) }
     var confidence by remember(front) { mutableIntStateOf(0) }
 
-    val accumulator = remember(front) { PalmAccumulator(targetFrames = 2) }
-    val latestValidPalm = remember(front) { AtomicReference<Palm?>(null) }
-    val completedRef = remember(front) { java.util.concurrent.atomic.AtomicBoolean(false) }
-
-
-    LaunchedEffect(captureNowSignal) {
-        if (captureNowSignal > 0 && !completedRef.get()) {
-            val best = latestValidPalm.get()
-            if (best != null && completedRef.compareAndSet(false, true)) {
-                onPalm(best)
-            } else {
-                status = status.copy(cue = "Aún no veo la palma · acércala")
-                onCue(status.cue)
-            }
-        }
-    }
-
     DisposableEffect(front, owner) {
+        val accumulator = PalmAccumulator(targetFrames = 7)
+        val window = ScanWindow()
+        val completedRef = java.util.concurrent.atomic.AtomicBoolean(false)
+        var lastSample = -1000L
         val executor = Executors.newSingleThreadExecutor()
         val providerFuture = ProcessCameraProvider.getInstance(ctx)
         var active = true
@@ -459,6 +445,10 @@ fun Scanner(
         val stream = Preview.Builder().build().apply { surfaceProvider = preview.surfaceProvider }
         // Default YUV_420_888 works reliably on all Android OEMs; CameraX 1.5 toBitmap() converts cleanly.
         val analysis = ImageAnalysis.Builder()
+            .setResolutionSelector(ResolutionSelector.Builder()
+                .setResolutionStrategy(ResolutionStrategy(android.util.Size(1280,960),
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                .build())
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
 
@@ -495,6 +485,12 @@ fun Scanner(
                 proxy.close()
                 return@setAnalyzer
             }
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now-lastSample < 165L) {
+                proxy.close()
+                return@setAnalyzer
+            }
+            lastSample = now
             val bitmap = proxy.toRotatedBitmap(mirrorX = front)
             proxy.close()
             if (bitmap == null) return@setAnalyzer
@@ -502,14 +498,17 @@ fun Scanner(
                 val (palm, frameStatus) = model.analyzeDetailed(bitmap)
                 val nextCue: String
                 if (palm != null) {
-                    latestValidPalm.set(palm)
-                    val accepted = accumulator.add(palm)
-                    nextCue = if (accepted) {
-                        "Quieto · ${accumulator.count}/2"
-                    } else {
-                        "Quieto un instante"
+                    if (window.restartNeeded(now, frameStatus.previewPoints)) accumulator.reset()
+                    if (!accumulator.add(palm)) {
+                        window.reset()
                     }
-                    if (accumulator.isReady()) {
+                    val percent = (100*window.progress(now,accumulator.count)).toInt()
+                    nextCue = when {
+                        percent < 25 -> "Mantén la mano quieta · $percent%"
+                        percent < 80 -> "Leyendo pliegues · $percent%"
+                        else -> "Combinando lecturas · $percent%"
+                    }
+                    if (accumulator.isReady() && percent >= 100) {
                         val fused = accumulator.fuse()
                         if (fused != null && completedRef.compareAndSet(false, true)) {
                             ContextCompat.getMainExecutor(ctx).execute {
@@ -519,11 +518,11 @@ fun Scanner(
                         }
                     }
                 } else {
-                    latestValidPalm.set(null)
+                    window.reset()
                     accumulator.reset()
                     nextCue = frameStatus.cue
                 }
-                val prog = accumulator.progress
+                val prog = window.progress(now,accumulator.count)
                 val conf = palm?.reading?.confidence ?: frameStatus.confidence
                 ContextCompat.getMainExecutor(ctx).execute {
                     if (active) {
@@ -583,7 +582,7 @@ fun Scanner(
     Box(modifier = modifier) {
         AndroidView(factory = { preview }, modifier = Modifier.fillMaxSize())
 
-        // Live 21-node celestial constellation overlay & golden progress halo
+        // Progress halo and scan line
         Canvas(modifier = Modifier.fillMaxSize()) {
             val ringDiameter = size.minDimension * 0.68f
             val ringTopLeft = Offset((size.width - ringDiameter) * 0.5f, (size.height - ringDiameter) * 0.5f)
@@ -608,27 +607,12 @@ fun Scanner(
                 )
             }
 
-            val pts = status.previewPoints
-            if (pts.size == 21) {
-                fun at(i: Int) = Offset(pts[i].x * size.width, pts[i].y * size.height)
-                for (i in 1 until 21) {
-                    val parent = if (i % 4 == 1) 0 else i - 1
-                    drawLine(
-                        color = AmethystGlow.copy(alpha = 0.85f),
-                        start = at(parent),
-                        end = at(i),
-                        strokeWidth = 2.4.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-                for (i in pts.indices) {
-                    val c = if (i in listOf(4, 8, 12, 16, 20)) QuartzIvory else CopperGold
-                    drawCircle(
-                        color = c,
-                        radius = if (i in listOf(4, 8, 12, 16, 20)) 5.dp.toPx() else 3.5.dp.toPx(),
-                        center = at(i)
-                    )
-                }
+            // Keep the skin visible while the ring fills.
+            if (progress > 0f) {
+                val y = ringTopLeft.y + progress * ringDiameter
+                val dx = ringDiameter * kotlin.math.sqrt(progress * (1f - progress))
+                drawLine(CopperGold.copy(alpha=.65f),Offset(center.x-dx,y),
+                    Offset(center.x+dx,y),1.dp.toPx())
             }
         }
 
@@ -651,7 +635,7 @@ fun Scanner(
             if (confidence > 0) {
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Claridad $confidence%",
+                    text = "Contraste de pliegues $confidence%",
                     fontSize = 11.sp,
                     color = CopperGold
                 )

@@ -399,6 +399,9 @@ object CelestialShaders {
                 vec3 basalt = vec3(0.12, 0.11, 0.16) * (0.20 + key * 0.92 + fill * 0.22) * stone * (0.55 + 0.45 * ao)
                             + softbox * stone * stone * (0.34 + fresnel * 0.32)
                             + mix(uPrimaryColor, vec3(0.95, 0.75, 0.55), 0.28) * rim * 0.14;
+                float pores = cloud(vLocalPos*90.);
+                basalt = basalt*(.48+pores)+vec3(.33,.31,.29)*key*(.06+.35*pores+.38*smoothstep(.72,.88,pores));
+                basalt += vec3(.41,.34,.28)*smoothstep(.94,1.,grit)*pores;
                 gl_FragColor = vec4(basalt, 1.0);
                 return;
             }
@@ -436,7 +439,7 @@ object CelestialShaders {
             gem *= (0.30 + key * 0.52 + fill * 0.26 + 0.38 * abs(R.x) + 0.42 * rim);
             // Prismatic dispersion shimmer stronger along grazing facets
             gem += (fire - vec3(mist)) * (0.58 + fresnel * 1.15) * mix(vec3(1.0), tint, 0.25) * clarityBoost;
-            gem += tint * (fault * 0.44 + sparkle * 1.1 + backLight * 0.46 + uEnergy * (0.30 + core * 0.44) + uHeatGlow * 0.55);
+            gem += tint * (fault * 0.14 + sparkle * .63 + backLight * 0.46 + uEnergy * (0.30 + core * 0.44) + uHeatGlow * 0.55);
             gem += vec3(1.0, 0.72, 0.28) * smoothstep(0.70, 1.0, fault) * uPalm.x;
             // Golden Kintsugi mirror veins earned quietly through heavy -> calm transitions
             float veinPulse = 0.72 + 0.28 * sin(uTime * 1.3 + p.y * 5.0);
@@ -446,17 +449,33 @@ object CelestialShaders {
             // Secondary warm glint on opposite facet edges
             gem += mix(uSecondaryColor, vec3(1.0, 0.85, 0.62), 0.45) * pow(max(0.0, dot(R, fillDir)), 18.0) * 0.38;
 
-            // Quartz zoning, pale matrix and fractured planes in refracted object space.
-            float zone = smoothstep(.35, .97, p.y + .46 * (mist - .4));
-            float frost = 1.0 - smoothstep(-.73, -.18, p.y + .28 * (mist - .5));
-            float seam = abs(fract(dot(p,vec3(2.6,-4.2,1.3)) + .58*cloud(p*9.0)) - .5);
-            float inclusions = (1.0-smoothstep(.001,.025,seam))*smoothstep(.38,.72,mist);
-            gem = mix(gem, gem*.52 + uSecondaryColor*(.14 + .48*core + .23*key), max(zone,frost)*.85);
-            gem += vec3(1.,.91,.84)*(inclusions*.56 + frost*.15 + .63*smoothstep(.986,1.,grit));
-            gem *= .65 + .32 * smoothstep(.24,.62,mist);
+            // Internal breaks on three oblique planes, viewed through the refracted ray.
+            vec3 q = vLocalPos + offsetG*.54;
+            float veil = cloud(q*vec3(7.,13.,8.));
+            float chips = cloud(q*43.)*.7 + cloud(q*104.)*.3;
+            vec3 planes = vec3(dot(q,vec3(2.1,3.8,-1.7)),dot(q,vec3(-3.4,1.9,2.4)),
+                               dot(q,vec3(.8,5.1,2.))) + (veil-.5)*.24 + (chips-.5)*.092;
+            vec3 gap = abs(fract(planes)-.5);
+            float cracks = (1.-smoothstep(.0,.018,min(gap.x,min(gap.y,gap.z))))*smoothstep(.46,.79,chips);
+            float shard = grain(floor(planes+.5));
+            float ice = smoothstep(.49,.85,veil*.62+chips*.38);
+            float zone = smoothstep(.34,1.02,p.y+.5*(mist-.45));
+            float base = 1.-smoothstep(-.73,-.13,p.y+.24*(mist-.5));
+            vec3 smoke = mix(vec3(.64,.58,.54),uSecondaryColor,.31);
+            float clarity = max(zone,base);
+            gem *= (.46+.57*shard+.24*ice);
+            gem = mix(gem,smoke*(.05+.43*core+.28*key+.47*ice)+gem*.28,clarity*.93);
+            float glimmer = smoothstep(.97,.999,grit)*(.21+.88*ice);
+            gem += vec3(1.,.90,.81)*(cracks*.61+ice*(.08+.39*base)+glimmer);
+            // Narrow white reflection cards and striations on the outer polish.
+            float card = 1.-smoothstep(.019,.038,abs(R.x+.28*R.y-.25));
+            float silk = cloud(vLocalPos*vec3(7.,230.,7.));
+            gem += vec3(.87,.93,1.)*(card*.76+softbox.b*.22)*(.72+.42*silk);
+            gem += vec3(.95,.88,.79)*smoothstep(.75,.95,silk)*(.09+.26*rim);
+            gem = gem*1.14/(1.+.33*gem);
             float edge = min(vBary.x, min(vBary.y, vBary.z));
-            float glint = 1.0 - smoothstep(0.0, 0.017, edge);
-            gem += mix(tint, vec3(1.0), 0.72) * glint * (0.18 + key * 0.48 + fresnel * 0.85);
+            float glint = 1.0 - smoothstep(0.0, 0.009, edge);
+            gem += mix(tint, vec3(1.0), 0.72) * glint * (0.09 + key * 0.32 + fresnel * 0.58);
             float contour = 1.0 - smoothstep(0.0, 0.075, abs(vWave));
             gem += uTomography * (contour * 0.68 + glint * 0.48) * vec3(0.72, 0.94, 1.0);
             gl_FragColor = vec4(gem, clamp(uOpacity - uTomography * 0.30, 0.35, 1.0));

@@ -2,6 +2,18 @@
 
 Instrumento de cristales para Android. Cada frase determina una forma, un color y varios modos acústicos. La bóveda se guarda en el dispositivo.
 
+## Palma 2.2
+
+En la Bóveda Celestial encontrarás seis minerales, incluido el nuevo cristal de roca.
+
+![Colección de minerales 2.2](docs/Palma-2.2.jpg)
+
+En **Crear con la cámara**, muestra la palma abierta con luz lateral suave durante al menos 3,2 segundos. La lectura necesita siete muestras válidas como mínimo. Si la mano se aparta, vuelve a empezar. También puedes usar una foto de la galería.
+
+**Tu palma** muestra la zona entre la muñeca y el nacimiento de los dedos. Desliza horizontalmente para inclinar la malla y pulsa **Resaltar pliegues** para ver el contraste local. La profundidad es una aproximación visual y depende de la luz y el enfoque. Las sombras, el ruido y los reflejos pueden alterar el resultado.
+
+Las imágenes y el mapa de pliegues se procesan en memoria. Solo las proporciones y cuatro valores de contraste pasan a la receta del cristal. El código de recuperación reconstruye la pieza sin incluir la fotografía ni la malla de la palma.
+
 ## Minerales 2.1
 
 Abre la Bóveda Celestial y elige una de las cinco piezas permanentes. En el estudio puedes girarla, tocar sus facetas y cortarla. Las piezas conservan su forma mineral durante las etapas de evolución. La colección está incluida en la app y funciona sin conexión.
