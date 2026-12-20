@@ -17,9 +17,11 @@ jobs:
           java-version: '17'
       - uses: android-actions/setup-android@v3
         with:
-          packages: "platform-tools platforms;android-37"
-      - name: Verify Android SDK
-        run: sdkmanager --version
+          packages: "platform-tools"
+      - name: Install Android API 37
+        run: |
+          sdkmanager --list --channel=3
+          sdkmanager --channel=3 "platforms;android-37"
       - uses: gradle/actions/setup-gradle@v4
       - name: Prepare debug signing
         run: |
