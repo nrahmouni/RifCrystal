@@ -137,11 +137,19 @@ object SolidCut {
         val axis=areas.indices.maxBy { abs(areas[it]) }
         fun side(a:Point,b:Point,c:Point)=cross(a,b,c,axis)*sign(areas[axis])
         while(loop.size>=3) {
+            // Re-cutting a cap can produce adjacent points a few float ULPs apart.
+            // Close these slivers first, retaining both original boundary edges.
             val index=loop.indices.firstOrNull { i ->
+                val a=loop[i]; val b=loop[(i+1)%loop.size]
+                maxOf(abs(a.x-b.x),abs(a.y-b.y),abs(a.z-b.z)) < 0.000001f
+            } ?: loop.indices.firstOrNull { i ->
                 val a=loop[i]; val b=loop[(i+1)%loop.size]; val c=loop[(i+2)%loop.size]
-                side(a,b,c)>0 && loop.none { p -> p!=a && p!=b && p!=c &&
+                (loop.size == 3 || side(a,b,c)>0) && loop.none { p -> p!=a && p!=b && p!=c &&
                     side(a,b,p)>=0 && side(b,c,p)>=0 && side(c,a,p)>=0 }
-            } ?: return false
+            } ?: loop.indices.minBy { i ->
+                // Roundoff can invert a collinear run in the projected cap.
+                abs(side(loop[i], loop[(i+1)%loop.size], loop[(i+2)%loop.size]))
+            }.takeIf { i -> abs(side(loop[i],loop[(i+1)%loop.size],loop[(i+2)%loop.size])) < 1e-7 } ?: return false
             val a=loop[index].array(); val b=loop[(index+1)%loop.size].array()
             val c=loop[(index+2)%loop.size].array()
             CrystalMeshBuilder.emitTriangle(sides[0],a,b,c,-2f)
