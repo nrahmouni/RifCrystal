@@ -2,7 +2,7 @@
 
 Instrumento de cristales para Android. Cada frase determina una forma, un color y varios modos acústicos. La bóveda se guarda en el dispositivo.
 
-## Palma 2.2
+## Palma 2.3
 
 En la Bóveda Celestial encontrarás seis minerales, incluido el nuevo cristal de roca.
 
@@ -10,7 +10,7 @@ En la Bóveda Celestial encontrarás seis minerales, incluido el nuevo cristal d
 
 En **Crear con la cámara**, muestra la palma abierta con luz lateral suave durante al menos 3,2 segundos. La lectura necesita siete muestras válidas como mínimo. Si la mano se aparta, vuelve a empezar. También puedes usar una foto de la galería.
 
-**Tu palma** muestra la zona entre la muñeca y el nacimiento de los dedos. Desliza horizontalmente para inclinar la malla y pulsa **Resaltar pliegues** para ver el contraste local. La profundidad es una aproximación visual y depende de la luz y el enfoque. Las sombras, el ruido y los reflejos pueden alterar el resultado.
+**Tu palma** muestra la fotografía encuadrada desde la muñeca hasta los dedos. Los trazos dorados siguen pliegues largos detectados entre la muñeca y el nacimiento de los dedos. Pulsa **Ver original** para comprobarlos y **Ampliar palma** para ver el detalle. Desliza horizontalmente para inclinar la foto sobre una malla curva. La inclinación es un efecto visual. La detección depende de la luz y el enfoque y puede omitir líneas débiles o marcar sombras. Si faltan trazos, vuelve a leer la mano con luz lateral suave.
 
 Las imágenes y el mapa de pliegues se procesan en memoria. Solo las proporciones y cuatro valores de contraste pasan a la receta del cristal. El código de recuperación reconstruye la pieza sin incluir la fotografía ni la malla de la palma.
 

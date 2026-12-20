@@ -197,6 +197,7 @@ fun computeAffinity(genesA: List<Int>, genesB: List<Int>): Int {
  */
 class PalmAccumulator(private val targetFrames: Int = 2) {
     private val samples = mutableListOf<Palm>()
+    private var bestSurface: PalmSurface? = null
     private var lastFramePoints: List<Offset>? = null
 
     val count: Int get() = samples.size
@@ -204,6 +205,7 @@ class PalmAccumulator(private val targetFrames: Int = 2) {
 
     fun reset() {
         samples.clear()
+        bestSurface = null
         lastFramePoints = null
     }
 
@@ -213,9 +215,12 @@ class PalmAccumulator(private val targetFrames: Int = 2) {
         lastFramePoints = palm.points
         if (prev != null && prev.size == palm.points.size) {
             val maxShift = palm.points.indices.maxOf { (palm.points[it] - prev[it]).getDistance() }
-            if (maxShift > 0.28f) { samples.clear(); return false }
+            if (maxShift > 0.28f) { reset(); return false }
         }
-        samples.add(palm)
+        val candidate = palm.surface
+        if (candidate != null && candidate.lines.sumOf { it.size } >=
+            (bestSurface?.lines?.sumOf { it.size } ?: 0)) bestSurface = candidate
+        samples.add(palm.copy(surface = null))
         return true
     }
 
@@ -242,7 +247,7 @@ class PalmAccumulator(private val targetFrames: Int = 2) {
         }.average().toFloat()
         val confidence = (100f - avgSpread * 1.15f).roundToInt().coerceIn(58, 99)
         return Palm(fusedPoints, fusedGenes, computePalmReading(fusedGenes, confidence),
-            samples.maxByOrNull { it.surface?.detail ?: 0f }?.surface)
+            bestSurface)
     }
 }
 
@@ -319,6 +324,8 @@ private fun HandLandmarker.analyzeDetailed(image: Bitmap): Pair<Palm?, PalmFrame
         val viewPts = marks.map { Offset(it.x().coerceIn(0f, 1f), it.y().coerceIn(0f, 1f)) }
         val p = marks.map { Offset(it.x() * w, it.y() * h) }
 
+        if (p.any { it.x < 0 || it.y < 0 || it.x >= w || it.y >= h })
+            return null to PalmFrameStatus(viewPts, "Incluye los dedos y la muñeca en el encuadre")
         fun length(i: Int, j: Int) = (p[i] - p[j]).getDistance()
         val width = length(5, 17)
         val minDim = min(w, h).toFloat().coerceAtLeast(1f)

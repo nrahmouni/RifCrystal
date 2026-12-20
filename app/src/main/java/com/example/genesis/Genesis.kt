@@ -247,7 +247,6 @@ private fun scan(bitmap:Bitmap):String {
                 val currentPalm = palm ?: run { page = 0; return@Page }
                 currentPalm.surface?.let { surface ->
                     PalmRelief(surface)
-                    if (surface.detail < .004f) Hint("Poco contraste. Prueba con luz lateral suave para revelar más líneas.")
                 }
                 Hint("Cuatro zonas de pliegues inspiran las vetas de tu cristal. La imagen se descarta al salir.")
                 Text("Tu cielo natal",fontFamily=CormorantFontFamily,color=QuartzIvory,fontSize=28.sp)
